@@ -1,0 +1,312 @@
+"""Conservative request admission, not a provider tokenizer or task planner."""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+import math
+import re
+
+
+OUTPUT_RESERVE = 8192
+RECOVERY_TOKENS = 2048
+RECOVERY_ATTEMPTS = 2
+CONSERVATIVE_POLICY = 'conservative-wire-v1'
+OLLAMA_GRAMMAR_POLICY = 'ollama-format-grammar-v1'
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+def _hash(value):
+    return hashlib.sha256(_json(value).encode('utf-8')).hexdigest()
+
+
+def _wire_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+
+
+@dataclass(frozen=True)
+class PreparedRequest:
+    payload_json: str
+    request_id: str
+    provider_id: str
+    contract_id: str
+    mode: str
+    context_limit: int | None
+    output_limit: int | None
+    wire_bytes: int
+    segments: tuple[tuple[str, int], ...]
+    protocol_id: str | None
+    accounting_policy: str
+    prompt_input_bytes: int
+    prompt_segments: tuple[tuple[str, int], ...]
+    grammar_bytes: int
+    full_wire_bytes: int
+
+    @property
+    def payload(self):
+        # Fresh decoded data prevents caller mutation changing an assessed wire.
+        return json.loads(self.payload_json)
+
+    @classmethod
+    def create(cls, payload, *, template_id=None, protocol_id=None, endpoint=None,
+               accounting_policy=CONSERVATIVE_POLICY):
+        if accounting_policy not in (CONSERVATIVE_POLICY, OLLAMA_GRAMMAR_POLICY):
+            raise ValueError('Unsupported request accounting_policy')
+        # Keep dictionary ordering from the established wire builder. Some
+        # provider templates serialize tool declarations in the supplied order.
+        serialized = _wire_json(payload)
+        options = payload.get('options') or {}
+        mode = 'native' if 'tools' in payload else 'json' if 'format' in payload else 'plain'
+        context = options.get('num_ctx')
+        output = options.get('num_predict')
+        context = context if type(context) is int and context > 0 else None
+        output = output if type(output) is int and output > 0 else None
+        identity = {'endpoint': endpoint, 'model': payload.get('model'), 'template': template_id,
+                    'mode': mode, 'think': payload.get('think'),
+                    'accounting_policy': accounting_policy,
+                    'options': {k:v for k,v in options.items() if k != 'num_predict'}}
+        provider = _hash(identity)
+        contract = _hash({'provider': provider, 'tools': _wire_json(payload.get('tools')),
+                          'format': _wire_json(payload.get('format')), 'protocol': protocol_id})
+        prompt_pieces = [*payload.get('messages', []), *payload.get('tools', [])]
+        pieces = list(prompt_pieces)
+        if 'format' in payload:
+            pieces.append({'format':payload['format']})
+        def segments_for(values):
+            encoded = [_wire_json(piece).encode('utf-8') for piece in values]
+            return tuple((hashlib.sha256(piece).hexdigest(), len(piece)) for piece in encoded)
+        segments = segments_for(pieces)
+        relevant = {k: payload[k] for k in ('messages','tools','format') if k in payload}
+        # Only the explicit Ollama adapter may exclude format: its output
+        # grammar is not templated prompt text. The JSON protocol message,
+        # native tools and images remain in the prompt accounting basis.
+        grammar_only = accounting_policy == OLLAMA_GRAMMAR_POLICY
+        prompt = {k: v for k, v in relevant.items() if k != 'format' or not grammar_only}
+        prompt_segments = segments_for(prompt_pieces) if grammar_only else segments
+        grammar_bytes = len(_wire_json({'format':payload['format']}).encode('utf-8')) if 'format' in payload else 0
+        return cls(serialized, hashlib.sha256(serialized.encode('utf-8')).hexdigest(),
+                   provider, contract, mode, context, output,
+                   len(_wire_json(relevant).encode('utf-8')), segments, protocol_id,
+                   accounting_policy, len(_wire_json(prompt).encode('utf-8')), prompt_segments,
+                   grammar_bytes, len(json.dumps(payload).encode('utf-8')))
+
+
+def _uncertainty(estimate):
+    return max(1024, math.ceil(estimate*.05))
+
+
+def _grammar_resource_limit(context, output, reserve):
+    """Preserve the former uncalibrated byte ceiling, independently of prompt.
+
+    This bounds grammar serialization/compilation input, not grammar tokens or
+    measured compiler cost. It uses the old admission inequality without
+    borrowing a calibrated prompt ratio or increasing an existing allowance.
+    """
+    if context is None or output is None:
+        return None
+    low, high = 0, context*2
+    while low < high:
+        size = (low+high+1)//2
+        estimate = math.ceil(size/2)+512
+        if estimate+_uncertainty(estimate)+output+reserve <= context:
+            low = size
+        else:
+            high = size-1
+    return low
+
+
+@dataclass(frozen=True)
+class ProviderUsage:
+    request_id: str
+    provider_id: str
+    contract_id: str
+    mode: str
+    epoch: int
+    context_limit: int | None
+    output_limit: int | None
+    prompt_tokens: int | None
+    output_tokens: int | None
+    quality: str
+
+
+@dataclass(frozen=True)
+class ContextAssessment:
+    state: str
+    admitted: bool
+    telemetry: dict
+
+    def as_dict(self):
+        return asdict(self)
+
+
+class ContextBudgetError(RuntimeError):
+    """Safe typed metadata for an observed capacity/resource boundary."""
+    def __init__(self, assessment, message='Context capacity is insufficient; task incomplete.'):
+        super().__init__(message)
+        self.assessment = assessment.as_dict() if isinstance(assessment, ContextAssessment) else assessment
+
+
+class ProviderContextRejection(ContextBudgetError):
+    pass
+
+
+def parse_context_rejection(raw):
+    """Only bounded numeric provider rejection facts; never propagate its prose."""
+    if not isinstance(raw, bytes):
+        return None
+    text = raw[:4097].decode('utf-8', errors='replace')
+    def walk(value, depth=0):
+        if depth > 4:
+            return None
+        if isinstance(value, str):
+            try: return walk(json.loads(value), depth+1)
+            except (ValueError, TypeError): return None
+        if isinstance(value, dict):
+            requested, limit = value.get('n_prompt_tokens'), value.get('n_ctx')
+            if type(requested) is int and type(limit) is int and requested > limit > 0:
+                return {'requested_tokens': requested, 'context_limit': limit}
+            for item in value.values():
+                found = walk(item, depth+1)
+                if found: return found
+        return None
+    try: found = walk(json.loads(text))
+    except (ValueError, TypeError): found = None
+    if found:
+        return found
+    match = re.search(r'request\s*\((\d+)\s+tokens\)\s+exceeds the available context size\s*\((\d+)\s+tokens\)', text)
+    if match:
+        requested, limit = map(int, match.groups())
+        if requested > limit > 0:
+            return {'requested_tokens':requested, 'context_limit':limit}
+    return None
+
+
+class RequestBudget:
+    def __init__(self):
+        self.epoch = 0
+        self.usage = None
+        self.anchor = None
+        self.ratios = {}
+        self.recovery_attempts = 0
+        self.recovery_spent = 0
+        self.recovery_measured = 0
+        self.recovery_usage_known = True
+        self.rejection = None
+        self.last_assessment = None
+
+    @property
+    def recovery_remaining(self):
+        return max(0, RECOVERY_TOKENS-self.recovery_spent)
+
+    def new_epoch(self):
+        self.epoch += 1
+        self.anchor = None
+        self.recovery_attempts = self.recovery_spent = 0
+        self.recovery_measured = 0
+        self.recovery_usage_known = True
+        self.rejection = None
+
+    def assess(self, prepared, *, recovery=False, in_flight=False):
+        usage = self.usage
+        current = bool(usage and usage.epoch == self.epoch and usage.provider_id == prepared.provider_id)
+        matching = bool(current and usage.prompt_tokens is not None and self.anchor
+                        and usage.contract_id == prepared.contract_id)
+        ratio = self.ratios.get(prepared.provider_id)
+        if matching:
+            previous = Counter(key for key,_ in self.anchor.prompt_segments)
+            added = 0
+            for key,size in prepared.prompt_segments:
+                if previous[key]: previous[key] -= 1
+                else: added += size
+            estimate = usage.prompt_tokens + (usage.output_tokens or 0) + math.ceil(added*max(1.0, (ratio or 0)*1.2))
+            quality = 'observed_anchor_plus_conservative_added_bytes'
+        elif ratio is not None:
+            estimate = math.ceil(prepared.prompt_input_bytes*ratio*1.2)+512
+            quality = 'calibrated_ratio_contract_or_epoch_changed'
+        else:
+            estimate = math.ceil(prepared.prompt_input_bytes/2)+512
+            quality = ('uncalibrated_prompt_input_byte_heuristic' if prepared.prompt_input_bytes != prepared.wire_bytes
+                       else 'uncalibrated_wire_byte_heuristic')
+        uncertainty = _uncertainty(estimate)
+        output = prepared.output_limit
+        reserve = 0 if recovery else RECOVERY_TOKENS
+        grammar_limit = (_grammar_resource_limit(prepared.context_limit, output, reserve)
+                         if prepared.accounting_policy == OLLAMA_GRAMMAR_POLICY and prepared.grammar_bytes else None)
+        reason = None
+        if prepared.context_limit is None or output is None:
+            state, reason = 'insufficient', 'unknown_context_or_output_limit'
+        elif recovery and (self.recovery_attempts-int(in_flight) >= RECOVERY_ATTEMPTS or not self.recovery_remaining):
+            state, reason = 'insufficient', 'recovery_envelope_exhausted'
+        elif self.rejection:
+            state, reason = 'insufficient', 'provider_rejected_context_epoch'
+        elif grammar_limit is not None and prepared.grammar_bytes > grammar_limit:
+            state, reason = 'insufficient', 'grammar_resource_limit'
+        elif estimate+uncertainty+output > prepared.context_limit:
+            state, reason = 'insufficient', 'estimated_request_and_output_exceed_capacity'
+        elif not recovery and estimate+uncertainty+output+reserve > prepared.context_limit:
+            state, reason = 'recovery', 'reserved_checkpoint_capacity_reached'
+        else:
+            state = 'normal'
+        measured = usage.prompt_tokens if current else None
+        result = ContextAssessment(state, state == 'normal', {
+            'request_id':prepared.request_id, 'provider_id':prepared.provider_id,
+            'contract_id':prepared.contract_id, 'mode':prepared.mode, 'epoch':self.epoch,
+            'last_measured_prompt_tokens':measured,
+            'last_measured_output_tokens':usage.output_tokens if current else None,
+            'next_prompt_estimate':estimate, 'estimate_quality':quality, 'estimate_exact':False,
+            'uncertainty_tokens':uncertainty, 'matching_anchor':matching,
+            'wire_bytes':prepared.wire_bytes, 'full_wire_bytes':prepared.full_wire_bytes,
+            'prompt_input_bytes':prepared.prompt_input_bytes, 'grammar_bytes':prepared.grammar_bytes,
+            'accounting_policy':prepared.accounting_policy, 'grammar_resource_limit_bytes':grammar_limit,
+            'context_limit':prepared.context_limit,
+            'output_reserve':output, 'recovery_reserve':reserve, 'recovery':bool(recovery),
+            'recovery_attempts':self.recovery_attempts, 'recovery_attempt_limit':RECOVERY_ATTEMPTS,
+            'recovery_generated_tokens':self.recovery_measured if self.recovery_usage_known else None,
+            'recovery_budget_charged_tokens':self.recovery_spent,
+            'recovery_tokens_remaining':self.recovery_remaining, 'reason':reason,
+            'provider_rejection':self.rejection})
+        self.last_assessment = result
+        return result
+
+    def begin(self, prepared, *, recovery=False):
+        result = self.assess(prepared, recovery=recovery)
+        if not result.admitted:
+            raise ContextBudgetError(result)
+        if recovery:
+            self.recovery_attempts += 1
+        return result
+
+    def observe(self, prepared, response, *, recovery=False, enforce=True):
+        prompt, output = response.get('prompt_eval_count'), response.get('eval_count')
+        valid = type(prompt) is int and prompt >= 0 and type(output) is int and output >= 0
+        self.usage = ProviderUsage(prepared.request_id, prepared.provider_id, prepared.contract_id,
+                                   prepared.mode, self.epoch, prepared.context_limit, prepared.output_limit,
+                                   prompt if valid else None, output if valid else None,
+                                   'provider_reported_actual' if valid else 'unknown_invalid_or_missing_counters')
+        if valid:
+            self.ratios[prepared.provider_id] = max(self.ratios.get(prepared.provider_id, 0), prompt/max(1,prepared.prompt_input_bytes))
+            self.anchor = prepared
+        else:
+            self.anchor = None
+        if recovery:
+            if valid:
+                self.recovery_measured += output
+            else:
+                self.recovery_usage_known = False
+            self.recovery_spent += output if valid else self.recovery_remaining
+            if enforce and (not valid or self.recovery_spent > RECOVERY_TOKENS):
+                result = self.assess(prepared, recovery=True).as_dict()
+                result.update(state='insufficient', admitted=False)
+                result['telemetry']['reason'] = 'recovery_usage_unknown_or_exceeded'
+                raise ContextBudgetError(result)
+
+    def failure(self, prepared, error, *, recovery=False, usage_known=False):
+        if recovery:
+            self.recovery_spent = RECOVERY_TOKENS
+            self.recovery_usage_known = self.recovery_usage_known and usage_known
+        if isinstance(error, ProviderContextRejection):
+            self.rejection = {**error.assessment['telemetry']['provider_rejection'], 'request_id':prepared.request_id}

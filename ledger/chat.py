@@ -275,22 +275,37 @@ HELP = """Commands:
   /save <path>       write the transcript to a file
   /status            model, permissions, session, where keys live
   /sessions          earlier sessions here (resume: ledger -r <n>)
+  /voice-input [on|off|status]     local push-to-talk input
+  /voice-response [on|off|status]  speak final replies and task updates
   /exit              leave chat
-Plain messages are routed automatically: questions get answers, change
-requests run as verified, journaled episodes -- right here."""
+Plain messages are routed automatically: browser tasks use the local browser,
+questions get answers, and change requests run as verified, journaled episodes.
+Describe a site/login task normally; credentials use separate hidden prompts."""
+
+
+def _notify_completion(callback, kind, status, text):
+    if callback is not None:
+        try:
+            callback(kind, status, text)
+        except Exception:
+            # Speech is additive; a failed notification cannot change an
+            # already observed task outcome or prevent typed work continuing.
+            pass
 
 
 def _run_change(conv: Conversation, runner, user_text: str, task: str,
                 input_fn, output_fn, confirm: bool, busy,
-                root: Path | None = None) -> None:
+                root: Path | None = None, on_completion=None) -> None:
     if confirm:
         try:
             resp = input_fn(f"run episode for: {task!r}? [Y/n] ")
         except (EOFError, KeyboardInterrupt):
             output_fn("cancelled")
+            _notify_completion(on_completion, 'change', 'cancelled', '')
             return
         if resp.strip().lower() in ("n", "no"):
             output_fn("not running it -- rephrase or use /do <task>")
+            _notify_completion(on_completion, 'change', 'cancelled', '')
             return
     try:
         with busy("starting the episode") as progress:
@@ -300,9 +315,11 @@ def _run_change(conv: Conversation, runner, user_text: str, task: str,
         # so far still verifies and replays.
         output_fn(f"interrupted {ui.DASH} the episode stopped; its journal so far "
                   "is still valid")
+        _notify_completion(on_completion, 'change', 'cancelled', '')
         return
     except Exception as exc:
         output_fn(f"episode failed to start: {exc}")
+        _notify_completion(on_completion, 'change', 'error', str(exc))
         return
     summary = outcome.get("summary_plain", "")
     output_fn(outcome.get("summary_styled", summary))
@@ -331,11 +348,117 @@ def _run_change(conv: Conversation, runner, user_text: str, task: str,
         if merged and root is not None:
             conv.add_repo_context(root)
     conv.record_episode(user_text, task, outcome, summary)
+    _notify_completion(on_completion, 'change', 'passed' if outcome.get('success') else 'failed', summary)
+
+
+def dispatch(conv: Conversation, root: Path, line: str, *, input_fn=input,
+             output_fn=print, runner=None, browser=None, busy=None,
+             confirm=True, classify_fallback=True, on_completion=None) -> bool:
+    """One natural-message path; private browser content never enters conv."""
+    if busy is None:
+        from .tui import spinner as busy
+    redact = browser.redact if browser is not None else lambda text:text
+    if redact(line) != line:
+        output_fn('Use the private credential prompts instead of putting credentials in chat.')
+        return False
+    intent,task='chat',''
+    routed=False
+    if browser is not None:
+        from .browser_chat import BrowserRoutingUnavailable
+        try:
+            with busy('reading your request'):
+                intent,task=browser.route(line)
+            if intent not in {'browser','change','chat'}:
+                raise ValueError('Invalid routing decision; no action started')
+            routed=True
+        except BrowserRoutingUnavailable as exc:
+            if browser.active or browser.looks_like_browser_request(line):
+                message=redact(str(exc));browser.clear();output_fn(message)
+                return False
+            # Optional local browser unavailable: preserve ordinary configured
+            # chat/coding behavior without sending browser context with it.
+        except KeyboardInterrupt:
+            browser.clear();output_fn('interrupted');return False
+        except Exception as exc:
+            message=redact(str(exc));browser.clear()
+            output_fn('Routing error: '+message);return False
+    if not routed and runner is not None and classify_fallback:
+        with busy('reading your request'):
+            intent,task=conv.classify(line)
+    if redact(task) != task:
+        output_fn('The routed task matched private credentials; no action started.')
+        return False
+    if intent=='browser':
+        if browser is None:
+            output_fn('The local browser is unavailable in this session.');return False
+        if conv.journal is not None:
+            conv.journal.append('BROWSER_REQUEST', mode='local')
+        status='returned'
+        try:
+            with busy('working in the browser') as progress:
+                reply=redact(browser.ask(line,progress=progress))
+            output_fn(reply)
+            _notify_completion(on_completion, 'browser', 'returned', reply)
+            return True
+        except KeyboardInterrupt:
+            status='cancelled';browser.clear();output_fn('Browser task cancelled.')
+            _notify_completion(on_completion, 'browser', 'cancelled', '')
+            return False
+        except Exception as exc:
+            status='error';message=redact(str(exc));browser.clear()
+            output_fn('Browser error: '+message)
+            _notify_completion(on_completion, 'browser', 'error', message)
+            return False
+        finally:
+            if conv.provenance is not None:
+                conv.provenance.note('browser')
+            if conv.journal is not None:
+                conv.journal.append('BROWSER_RESULT', source='browser', untrusted=True,
+                                    local_only=True,status=status)
+    if intent=='change':
+        if runner is None:
+            output_fn('Change episodes are unavailable here (not a configured Git repository).')
+            return False
+        _run_change(conv,runner,line,task or line,input_fn,output_fn,
+                    confirm=confirm,busy=busy,root=root,on_completion=on_completion)
+        return True
+    try:
+        with busy('thinking') as progress:
+            reply=conv.ask(line,progress=progress)
+        output_fn(reply)
+        _notify_completion(on_completion, 'chat', 'returned', reply)
+        return True
+    except KeyboardInterrupt:
+        output_fn('interrupted')
+        _notify_completion(on_completion, 'chat', 'cancelled', '')
+        return False
+    except Exception as exc:
+        message = redact(str(exc))
+        output_fn('backend error: '+message)
+        _notify_completion(on_completion, 'chat', 'error', message)
+        return False
 
 
 def repl(conv: Conversation, root: Path, *, input_fn=input,
+         output_fn=print, runner=None, browser=None, busy=None, greet=True,
+         commands: dict | None = None, voice=None) -> int:
+    if voice is not None:
+        voice.bind(input_fn, output_fn, redact=browser.redact if browser is not None else None)
+        input_fn = voice.read
+    try:
+        return _repl_loop(conv,root,input_fn=input_fn,output_fn=output_fn,
+                          runner=runner,browser=browser,busy=busy,greet=greet,commands=commands,voice=voice)
+    finally:
+        if voice is not None:
+            voice.close()
+        if browser is not None:
+            try:browser.close()
+            except Exception as exc:output_fn('Browser cleanup error: '+str(exc))
+
+
+def _repl_loop(conv: Conversation, root: Path, *, input_fn=input,
          output_fn=print, runner=None, busy=None, greet=True,
-         commands: dict | None = None) -> int:
+         commands: dict | None = None, browser=None, voice=None) -> int:
     """Interactive loop -- the one session for everything. `input_fn` /
     `output_fn` are injected so the loop is testable without a terminal;
     `runner` (task_text -> outcome dict) executes change episodes inline;
@@ -347,7 +470,9 @@ def repl(conv: Conversation, root: Path, *, input_fn=input,
     if busy is None:
         from .tui import spinner as busy
     if greet:  # the TUI banner already says this
-        if runner is not None:
+        if browser is not None:
+            output_fn('LEDGER. Describe a browser task, ask a question, or request a code change. /help for commands.')
+        elif runner is not None:
             output_fn("LEDGER. Ask about the repo, or just say what to "
                       "change -- changes run as verified, journaled "
                       "episodes right here. /help for commands.")
@@ -361,12 +486,23 @@ def repl(conv: Conversation, root: Path, *, input_fn=input,
             return 0
         if not line:
             continue
+        if (browser is not None and line not in {'/exit','/quit','/clear','/help'}
+                and browser.redact(line) != line):
+            output_fn('Use the private credential prompts instead of putting credentials in chat.')
+            continue
         if line in ("/exit", "/quit"):
             return 0
+        if voice is not None:
+            handled = voice.command(line)
+            if handled is not None:
+                output_fn(handled)
+                continue
         if line == "/help":
             output_fn(HELP)
             continue
         if line == "/clear":
+            if browser is not None:
+                browser.clear()
             conv.turns.clear()
             conv.summary = ""
             output_fn("conversation cleared")
@@ -376,6 +512,8 @@ def repl(conv: Conversation, root: Path, *, input_fn=input,
             output_fn("repository context refreshed")
             continue
         if line == "/tools":
+            if browser is not None:
+                output_fn('Browser tasks route automatically to the local browser, with private login prompts when needed.')
             if not conv.tools:
                 output_fn('no MCP tools connected -- configure '
                           '"mcp": {"servers": {...}} in .ledger/config.json')
@@ -409,7 +547,8 @@ def repl(conv: Conversation, root: Path, *, input_fn=input,
                           "(not a git repository)")
                 continue
             _run_change(conv, runner, line, task, input_fn, output_fn,
-                        confirm=False, busy=busy, root=root)
+                        confirm=False, busy=busy, root=root,
+                        on_completion=voice.on_completion if voice is not None else None)
             continue
         if commands and line in commands:
             output_fn(commands[line]())
@@ -417,19 +556,7 @@ def repl(conv: Conversation, root: Path, *, input_fn=input,
         if line.startswith("/"):
             output_fn(f"unknown command {line.split()[0]!r} -- /help for the list")
             continue
-        if runner is not None:
-            with busy("reading your request"):
-                intent, task = conv.classify(line)
-            if intent == "change":
-                _run_change(conv, runner, line, task, input_fn, output_fn,
-                            confirm=True, busy=busy, root=root)
-                continue
-        try:
-            with busy("thinking") as progress:
-                reply = conv.ask(line, progress=progress)
-            output_fn(reply)
-        except KeyboardInterrupt:
-            output_fn("interrupted")
-        except Exception as exc:  # backend failures must not kill the session
-            output_fn(f"backend error: {exc}")
+        dispatch(conv,root,line,input_fn=input_fn,output_fn=output_fn,
+                 runner=runner,browser=browser,busy=busy,
+                 on_completion=voice.on_completion if voice is not None else None)
     return 0

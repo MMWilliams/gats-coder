@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "verified_date": "2026-11-04",
+  "execution_status": "not_run",
+  "scores": null,
+  "environment_complete": false,
+  "pin_scope": "Official source revisions and release identifiers only; this does not pin complete executable benchmark environments.",
+  "benchmarks": [
+    {
+      "id": "swe_bench_pro",
+      "source": "https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro",
+      "revision": "2d52cb3df914a3fcf80c7f66738b3a88ae37fc50",
+      "revision_api": "https://huggingface.co/api/datasets/ScaleAI/SWE-bench_Pro",
+      "revision_kind": "dataset_commit",
+      "unresolved": ["Executable harness revision", "Task container image digests", "Dataset split and per-task resource limits"]
+    },
+    {
+      "id": "terminal_bench",
+      "source": "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.0.0",
+      "revision": "452bf305c6daa62fc59061d22133a7cbc7c1572e",
+      "revision_api": "https://api.github.com/repos/harbor-framework/terminal-bench/commits/v4.0.0",
+      "revision_kind": "release_commit",
+      "release": "4.0.0",
+      "dataset": "terminal-bench/terminal-bench@4.0.0",
+      "methodology": "https://www.tbench.ai/news/terminal-bench-4-0",
+      "unresolved": ["Harbor harness revision", "Task image digests", "Actual CPU/memory/runtime allocation"]
+    },
+    {
+      "id": "webarena_verified",
+      "source": "https://github.com/ServiceNow/webarena-verified",
+      "revision": "6473f72db5dcefc97b5725b59e734504edc28a21",
+      "revision_api": "https://api.github.com/repos/ServiceNow/webarena-verified/commits/main",
+      "revision_kind": "repository_commit",
+      "unresolved": ["Site images and reset snapshots", "Browser/runtime revision", "Task subset and resource allocation"]
+    },
+    {
+      "id": "osworld_v2",
+      "source": "https://github.com/xlang-ai/OSWorld-V2/tree/3d778a3c9a34a079316f70df023b166700445792",
+      "revision": "3d778a3c9a34a079316f70df023b166700445792",
+      "revision_api": "https://api.github.com/repos/xlang-ai/OSWorld-V2/commits/osworld-v2.1",
+      "revision_kind": "release_commit",
+      "release": "osworld-v2.1",
+      "matching_components": ["xlangai/osworld_v2_tasks@osworld-v2.1", "xlangai/osworld_v2_assets_gated@osworld-v2.1", "xlangai/osworld_v2_assets@osworld-v2.1", "Task-Web/OSWorld-web@osworld-v2.1", "Provider image pinned by release manifest"],
+      "unresolved": ["Resolve every matching component to immutable content", "Provider/VM image and local website deployment", "Host environment and resource allocation"]
+    },
+    {
+      "id": "tau2_bench",
+      "source": "https://github.com/sierra-research/tau2-bench",
+      "revision": "19f13ea3f5fba8b4c4d272d1353590f29dc53062",
+      "revision_api": "https://api.github.com/repos/sierra-research/tau2-bench/commits/main",
+      "revision_kind": "repository_commit",
+      "unresolved": ["Domain/task subset", "User-simulator and agent configurations", "Runtime and resource allocation"]
+    },
+    {
+      "id": "metr_time_horizons",
+      "source": "https://metr.org/time-horizons/",
+      "analysis_source": "https://github.com/METR/eval-analysis-public",
+      "revision": "52cb829c7a2efb2d659285c4b1768d191d97f8d2",
+      "revision_api": "https://api.github.com/repos/METR/eval-analysis-public/commits/main",
+      "revision_kind": "analysis_repository_commit",
+      "methodology_version": "Time Horizon 1.1",
+      "source_page_last_updated": "2026-09-08",
+      "source_page_active": false,
+      "unresolved": ["Measured human expert durations for this local catalog", "Appropriate diverse task distribution", "Model measurements and fit uncertainty"]
+    }
+  ]
+}

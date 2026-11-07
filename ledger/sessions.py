@@ -71,10 +71,11 @@ def _entries(path: Path) -> list[dict]:
 
 def _info(path: Path) -> Session | None:
     entries = _entries(path)
-    users = [e for e in entries if e.get("t") in ("CHAT_USER", "EPISODE_LAUNCHED")]
+    users = [e for e in entries if e.get("t") in ("CHAT_USER", "EPISODE_LAUNCHED", "BROWSER_REQUEST")]
     if not users:
         return None
-    title = " ".join(str(users[0].get("text", "")).split())
+    title = ("Browser task" if users[0].get("t") == "BROWSER_REQUEST"
+             else " ".join(str(users[0].get("text", "")).split()))
     return Session(id=path.stem, path=path, updated=path.stat().st_mtime,
                    turns=len(users), title=title[:72])
 
@@ -104,12 +105,20 @@ def find(repo: Path, ident: str | None) -> Session | None:
 
 
 def restore(conv, path: Path) -> int:
-    """Rebuild a Conversation's turns and summary from a session journal.
+    """Restore ordinary turns/summary and shared provenance from the journal.
+
+    Browser events restore only their source marker, never browser history,
+    authentication, page text or controller state.
     Returns how many exchanges came back."""
     from .chat import Turn
+    from .taint import Provenance, external_sources
+    if getattr(conv, "provenance", None) is None:
+        conv.provenance = Provenance()
     turns: list = []
     summary = ""
     for e in _entries(path):
+        # Preserve the object shared with the session/episode policy gates.
+        conv.provenance.note(*external_sources(e))
         t = e.get("t")
         if t == "CHAT_USER":
             turns.append(Turn("user", str(e.get("text", ""))))

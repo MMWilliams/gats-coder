@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ledger local spreadsheet</title>
+<link rel="stylesheet" href="/vendor/jspreadsheet-ce/dist/jspreadsheet.css">
+<link rel="stylesheet" href="/vendor/jsuites/dist/jsuites.css">
+<style>
+body{font:15px Arial,sans-serif;color:#1e293b;background:#f4f6f9;margin:0;padding:32px}
+main{max-width:1180px;margin:auto;background:white;border:1px solid #dbe1e8;border-radius:12px;padding:28px}
+h1{font-size:26px;margin:0 0 12px}p{line-height:1.5;color:#475569}
+label{display:block;font-weight:bold;margin-bottom:8px}textarea{box-sizing:border-box;width:100%;height:130px;padding:12px;border:1px solid #cbd5e1;border-radius:6px;font:13px monospace}
+button{padding:11px 18px;margin:12px 8px 12px 0;border:1px solid #bfc9d8;border-radius:6px;background:#fff;cursor:pointer;font-weight:bold;color:#1e293b}
+button.primary{background:#244e78;color:white;border-color:#244e78}#status{padding:12px 0;font-weight:bold}#grid{margin-top:10px;overflow:auto}.jss_container{font-family:Arial,sans-serif}
+details{margin-top:12px}summary{cursor:pointer}#source{font-size:13px}
+</style>
+<main>
+<h1>Book inventory</h1>
+<p id="source">Source: <a href="https://books.toscrape.com/">Books to Scrape</a>. Public demo catalog; prices are in GBP.</p>
+<details id="paste-panel" open>
+<summary>Import tab-separated rows</summary>
+<p>Include a header row: title, price_gbp, availability. Paste the data, then choose Import rows.</p>
+<label for="paste">Spreadsheet data</label><textarea id="paste" spellcheck="false"></textarea>
+<button id="import" class="primary">Import rows</button>
+</details>
+<button id="sort">Sort by price ascending</button>
+<button id="save" class="primary">Save spreadsheet</button>
+<div id="status" role="status">Empty spreadsheet</div>
+<div id="grid"></div>
+</main>
+<script src="/vendor/jsuites/dist/jsuites.js"></script>
+<script src="/vendor/jspreadsheet-ce/dist/index.js"></script>
+<script>
+let events=[];
+function record(kind,extra={}) {events.push({kind,...extra});}
+const sheets=jspreadsheet(document.getElementById('grid'),{worksheets:[{
+ data:[], minDimensions:[3,20], tableOverflow:true, tableWidth:'1100px', tableHeight:'580px',
+ columns:[{type:'text',title:'Title',width:680},{type:'numeric',title:'Price (GBP)',width:140,mask:'0.00'},
+          {type:'text',title:'Availability',width:180}]
+}]});
+const sheet=sheets[0];
+function currentRows(){return sheet.getData(false,true).filter(r=>String(r[0]??'').trim());}
+const paste=document.getElementById('paste');
+paste.addEventListener('input',e=>record('input',{trusted:e.isTrusted,characters:paste.value.length}));
+document.getElementById('import').addEventListener('click',e=>{
+ try {
+  const lines=paste.value.trim().split(/\r?\n/).map(line=>line.split('\t'));
+  if(lines[0].join('|')!=='title|price_gbp|availability')throw Error('Expected headers: title, price_gbp, availability');
+  const rows=lines.slice(1).filter(r=>r[0]).map(r=>{
+   if(r.length!==3||!Number.isFinite(Number(r[1])))throw Error('Each row needs title, numeric GBP price, availability');
+   return [r[0],Number(r[1]),r[2]];
+  });
+  sheet.setData(rows.map(row=>[...row])); record('import',{trusted:e.isTrusted,rows:rows.length});
+  document.getElementById('status').textContent=`Imported ${rows.length} rows`;
+  document.getElementById('paste-panel').open=false;
+ }catch(error){document.getElementById('status').textContent=error.message;}
+});
+document.getElementById('sort').addEventListener('click',e=>{
+ const rows=currentRows();rows.sort((a,b)=>Number(a[1])-Number(b[1]));sheet.setData(rows.map(row=>[...row]));
+ record('sort',{trusted:e.isTrusted,rows:rows.length});document.getElementById('status').textContent=`Sorted ${rows.length} rows by price ascending`;
+});
+document.getElementById('save').addEventListener('click',async e=>{
+ try{
+  record('save',{trusted:e.isTrusted});
+  const rows=currentRows();
+  const response=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows,events})});
+  const saved=await response.json();if(!response.ok)throw Error(saved.error);
+  document.getElementById('status').textContent=`Saved ${saved.rows} rows to books.csv`;
+ }catch(error){document.getElementById('status').textContent=error.message;}
+});
+</script>
+</html>

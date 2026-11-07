@@ -33,8 +33,9 @@ ledger -p "what does src/app.py do?"     # one answer, no session (scripts, CI)
 ledger --dangerously-skip-permissions    # no gates at all (sandboxes only)
 ```
 
-The first launch walks through choosing a model (Claude CLI, an API key, or a
-local model through Ollama). Sessions are saved per project under
+For coding and ordinary questions, configure a model (Claude CLI, an API key,
+or a local model through Ollama). Browser requests use the separate local
+browser model and do not require a coding provider. Sessions are saved per project under
 `~/.ledger/sessions/` (owner-only, outside the repo), so nothing you discuss
 lands in a commit. Inside a session: `/status` shows the model, permissions
 and where keys live; `/sessions` lists earlier ones; `/help` the rest.
@@ -154,14 +155,18 @@ blob. `ledger doctor` lints the whole config.
 ## One session for everything
 
 ```
+ledger                                       # start here: browser, code and questions
 ledger chat                                  # THE session: talk AND change code
 ledger chat --ask "what does planner.py do?" # one-shot question
 ledger chat --journal chat.jsonl             # hash-chained conversation log
 ```
 
-`ledger chat` is the unified surface. Ask a question and you get an answer;
-say what you want changed and LEDGER routes it, confirms in one keystroke,
-and runs a verified, journaled episode inline — episode names, resume of
+Start `ledger` and describe what you want; `ledger chat` opens the same surface.
+A local routing model first distinguishes browser work, code changes and
+conversation. Browser requests use the local browser agent. Questions and code
+changes use your separately configured backend; an explicit request to fix
+login code remains a coding task. For code changes, LEDGER confirms in one
+keystroke and runs a verified, journaled episode inline — episode names, resume of
 failed attempts, and config are all automatic. `/do <task>` skips the
 router. The conversation journal records which turn launched which episode.
 Conversation itself never mutates the repo; only the planner does.
@@ -184,9 +189,129 @@ can call their tools mid-conversation — every call is permission-gated
 }}
 ```
 
+## Local browser control
+
+Start the normal session:
+
+```powershell
+ledger
+```
+
+Then make a request in chat, for example:
+
+- "Open https://example.com/login, sign in and read my account summary."
+- "Find a public Earth photograph, save it with a descriptive filename, then verify the saved image."
+- "Open this chess website and play a full game against the computer."
+- "Fix the failing login test in this repository."
+
+Browser requests route locally; the last example uses the coding workflow.
+Normal chat has a bounded 1000-action browser budget per request; optional
+`browser.max_tools` configuration accepts 1 to 1000. The standalone browser command
+keeps its 30-call default. Exhausting a budget reports incomplete work.
+For long tasks, Ledger can explicitly store source-backed facts and progress in
+a local notebook, retrieve them, and checkpoint its reasoning. This preserves
+working state across context checkpoints without automatically selecting browser
+actions or verifying its own completion. Saved notebook statuses remain model
+claims; actual outcomes need verification. See [browser task memory](docs/browser.md).
+For a sign-in request with a clear site, Ledger asks for a username and password
+through separate hidden terminal prompts. If the site is missing or ambiguous,
+it asks for one. You do not need `--login` or `--ask` for this normal flow. Do not
+type credentials into chat. Follow-ups reuse the active browser, and sign-in
+requests for the same origin reuse its credential session. Changing the sign-in
+origin starts a fresh restricted browser and asks for new credentials.
+
+The browser uses an installed local Ollama model, with Playwright MCP
+controlling isolated Chromium. It supports page navigation, forms, tabs,
+screenshots, visual controls, and structured scraping
+into sorted/deduplicated CSV or JSON files.
+
+The standalone command remains available for installation and explicit options:
+
+```powershell
+ledger browser --install     # once: pinned Playwright MCP + Chromium; needs Node/npm
+ledger browser               # visible browser, interactive requests
+ledger browser --headless --ask "Open https://example.com and report its title"
+ledger browser --output "C:\Users\reese\Ledger Browser"
+ledger browser --json-tools --ask "Open https://example.com and report its title"
+```
+
+The default model is `qwen3.5-9b-uncensored:latest`, already installed on this
+machine. Use `--model` for another local Ollama model with tool support.
+Use `--json-tools` to request a declared JSON schema for each tool; Ledger rejects
+malformed decisions before dispatch. Native tool encoding is the default. Browser
+sessions ignore coding-provider settings and accept only loopback Ollama origins;
+they reject cloud models, redirects, and environment proxies for inference.
+There is no application-level topic filter. Model behavior still depends on its
+weights and training; an "uncensored" name does not guarantee every response.
+
+For an optional standalone login to an ordinary form:
+
+```powershell
+ledger browser --login https://example.com --ask "Open https://example.com/login and sign in with the provided credentials; verify the result."
+```
+
+The terminal prompts for a hidden username and password, preserving whitespace;
+neither value belongs in command arguments or the task prompt. Credentials stay
+in memory for this browser session and are bound to the exact origin. The first
+alias is `login`; repeat `--login` for `login-2`, `login-3`, and so on. HTTPS is
+required except for HTTP loopback applications.
+
+Providing credentials selects a restricted UI-only tool profile. The model
+chooses fields, submits the form and checks the resulting page; filling fields
+does not establish authentication. This supports ordinary top-document POST
+forms, not SSO, MFA or CAPTCHA solving. Known text variants are redacted, but the
+destination website and local browser/MCP necessarily receive the values.
+See [credential usage and privacy limits](docs/browser.md#provided-credentials)
+before use; default sessions retain the existing browser, data and image tools.
+
+Optional image support installs from this checkout with
+`python -m pip install -e ".[images]"` (Pillow >= 12.2). The four tools
+`image_candidates`, `image_save`, `image_search` and `image_open` discover current
+page images, save model-named originals with a persistent SQLite source catalog,
+and verify local readback in a later session using the same `--output` folder.
+Search uses literal filename/description/tag text. Supported files are static
+JPEG, PNG, WebP and GIF, up to 20 MiB and 40 megapixels. See
+[image-library usage and limits](docs/browser.md#image-library), including source
+restrictions and recovery limits; this does not guarantee full-resolution
+downloads, semantic matching or success on every site.
+
+Browser conversations and datasets stay in memory. Browser requests, page
+results and tool history stay out of the main coding/Q&A conversation. The
+normal session journal records only browser routing/status metadata and an
+untrusted-browser provenance marker; it does not record those contents or the
+private credential values. The standalone `ledger browser` command creates no
+chat journal or coding episode.
+
+In normal `ledger` chat, `/clear` closes the browser, discards credential aliases
+and clears the conversation. Known-value masking policies can remain until
+exit to protect later pasted text; they cannot fill a form or resolve an alias.
+Exit drops those policies too. Resuming a session restores ordinary chat and
+the provenance marker, with a fresh browser and no authentication or private
+credentials. See [normal-chat verification](docs/browser-chat-verification.md)
+for the current checks and trial status.
+
+Browser cookies/storage are isolated, temporary browser artifacts are removed
+on normal close, and explicit exports
+and screenshots, plus saved image-library files and their catalog, remain in
+`~/Ledger Browser` (or standalone `--output`). This is a browser tool loop,
+outside the deterministic planner and its verification claims. Websites still receive normal
+browser traffic; local inference does not provide anonymity or secure erasure of
+OS/browser/runtime traces. See [browser usage and limits](docs/browser.md).
+Browser integration checks pass; the small-model public website-to-spreadsheet
+demonstration still fails its independent data checks. See the
+[current verification results](docs/browser-verification.md).
+
+The [local browser practice lab](docs/browser-lab.md) adds a randomized website
+with synthetic login, conversations, request forms, inventory and appointments.
+Run `python -m experiments.browser_lab.server` and open
+`http://127.0.0.1:8877/` to start or stop repeated local-model practice. The lab
+persists contact memory and independently grades actual saved results; it does
+not update model weights.
+
 ## Talking to it
 
 ```
+ledger                       # then /voice-response on or /voice-input on
 ledger voice                 # the unified session, hands-free
 ledger chat --voice          # same thing
 ledger voice --setup         # one-time local install instructions
@@ -197,6 +322,14 @@ Press Enter to talk, Enter again to stop; or just type, voice is additive
 and never a trap. Everything runs locally: `ffmpeg` records, `whisper.cpp`
 transcribes, and speech comes from **voiceforge** if its daemon is running,
 otherwise `piper`, otherwise the OS voice. No audio leaves the machine.
+
+Ordinary terminal chat supports independent `/voice-input [on|off|status]` and
+`/voice-response [on|off|status]` controls; either bare command toggles its mode.
+Output-only use does not initialize the microphone or transcription model.
+Enabled responses speak final replies and task-end updates, with errors and
+cancellations labelled accurately. Speech recognition defaults to local tiny
+Whisper weights. See [terminal voice controls](docs/voice.md) for setup and
+privacy details, including how transcripts follow your chosen model backend.
 
 voiceforge is preferred because it is the one engine whose voice identity is
 ours outright, and because it watermarks its output by default. It is reached

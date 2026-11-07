@@ -44,6 +44,11 @@ def external_sources(entry: dict) -> list[str]:
         return [str(s) for s in (entry.get("inherited_taint") or [])]
     if kind == "RESEARCH":
         return [str(s) for s in (entry.get("sources") or [])]
+    if kind == "BROWSER_RESULT" and entry.get("untrusted") is True:
+        # Browser content remains local, but its ingress still constrains
+        # subsequent coding. No page/request/reply payload is needed here.
+        # local_only describes privacy, not authority to disable taint.
+        return ["browser"]
     if kind == "MCP_RESULT" and not entry.get("denied"):
         return [f"mcp:{entry.get('tool')}"]
     if kind == "EXEC" and str(entry.get("action", "")).startswith("mcp."):

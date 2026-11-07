@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import AGENT_VERSION, receipt, signing, ui, voice
-from .chat import Conversation, repl
+from .chat import Conversation, dispatch, repl
 from .executor import GATED_RISKS, PolicyGate, attended_gate, tty_approver
 from .graph import TransitionGraph
 from .journal import Journal, current_run as _current_run
@@ -616,6 +616,19 @@ def _voice_session(args, cfg: dict, editor):
         speak_replies=bool(vcfg.get("speak", True)))
 
 
+def _voice_controls(args, cfg: dict):
+    """Available in every normal session; dependencies stay lazy until enabled."""
+    vcfg = cfg.get('voice') if isinstance(cfg.get('voice'), dict) else {}
+    def input_session():
+        if getattr(args, 'dangerously_skip_permissions', False):
+            raise RuntimeError('voice input cannot be combined with --dangerously-skip-permissions')
+        return voice.VoiceSession(
+            voice.WhisperCppSTT(model=vcfg.get('whisper_model')), voice.NullTTS(),
+            voice.Recorder(device=vcfg.get('device')), speak_replies=False)
+    return voice.VoiceControls(input_factory=input_session,
+                               tts_factory=lambda: voice.resolve_tts(vcfg.get('tts', 'auto')))
+
+
 SETUP_HELP = """One-time voice setup (everything runs locally):
 
   1. ffmpeg           records the microphone
@@ -624,7 +637,7 @@ SETUP_HELP = """One-time voice setup (everything runs locally):
   2. whisper.cpp      transcribes speech, offline
        download a release build and a model, then put them at
          ~/.ledger/whisper/          (whisper-cli binary)
-         ~/.ledger/whisper/models/   (ggml-base.en.bin)
+         ~/.ledger/whisper/models/   (ggml-tiny.en.bin; other models optional)
        https://github.com/ggml-org/whisper.cpp/releases
        https://huggingface.co/ggerganov/whisper.cpp
 
@@ -707,6 +720,7 @@ def _chat_runner(root: Path, args, cfg_file: dict, backend, provenance=None):
     from .executor import run_repo_episode
 
     def runner(task_text: str, progress=None) -> dict:
+        active_backend=backend._resolve() if isinstance(backend,_DeferredChatBackend) else backend
         cfg_now = dict(cfg_file)
         cfg_path = root / ".ledger" / "config.json"
         if not cfg_path.is_file():
@@ -726,7 +740,7 @@ def _chat_runner(root: Path, args, cfg_file: dict, backend, provenance=None):
             root, episode_dir, None, _test_cmd(args, cfg_now),
             cfg=_plan_config(args, cfg_now),
             gate=gate, profile=profile, max_author_attempts=budget,
-            task_text=task_text, backend=backend,
+            task_text=task_text, backend=active_backend,
             l2_path=str(root / ".ledger" / "l2.sqlite"),
             l3_cache_path=str(root / ".ledger" / "l3.sqlite"),
             slots=[str(s) for s in cfg_now.get("slots", ["a", "b"])],
@@ -860,15 +874,65 @@ def _pick_session(root: Path, want):
     return picked
 
 
+def _browser_session(root, cfg):
+    from .browser_chat import BrowserChat
+    block=cfg.get('browser')
+    block=block if isinstance(block,dict) else {}
+    if block.get('enabled') is False:
+        return None
+    transport={'actor_json_tools':block['actor_json_tools']} if 'actor_json_tools' in block else {}
+    if 'completion_protocol' in block:transport['completion_protocol']=block['completion_protocol']
+    return BrowserChat(root,headless=bool(block.get('headless',False)),output=block.get('output'),
+                       max_tools=block.get('max_tools',1000),actor_thinking=block.get('actor_thinking'),**transport)
+
+
+def _browser_input(read, browser, history=None):
+    def wrapped(prompt):
+        text=read(prompt)
+        if browser is not None and history is not None:
+            history[:]=[browser.redact(item) for item in history]
+        return text
+    return wrapped
+
+
+class _DeferredChatBackend:
+    """Resolve a coding provider only when non-browser work needs it."""
+    def __init__(self,factory,backend_id):
+        self._factory=factory;self._resolved=None;self.id=backend_id
+
+    def _resolve(self):
+        if self._resolved is None:
+            try:backend=self._factory()
+            except (RuntimeError,SystemExit) as exc:
+                raise RuntimeError(str(exc)) from None
+            if backend is None:
+                raise RuntimeError('No coding/chat backend is configured; local browser tasks are available.')
+            self._resolved=backend
+            self.id=getattr(backend,'id',self.id)
+        return self._resolved
+
+    def complete(self,prompt):
+        return self._resolve().complete(prompt)
+
+    def __getattr__(self,name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        return getattr(self._resolve(),name)
+
+
 def cmd_chat(args) -> int:
     root = Path(args.repo).resolve()
     cfg_file = _config(root)
-    try:
-        backend = _backend(args, cfg_file)
-    except RuntimeError as exc:
-        return _fail(str(exc))
-    if backend is None:
-        return _fail("chat requires an LLM backend (--backend claude)")
+    browser = _browser_session(root,cfg_file)
+    if browser is not None:
+        block=cfg_file.get('backend')
+        block=block if isinstance(block,dict) else {}
+        kind=getattr(args,'backend',None) or block.get('id') or block.get('kind') or 'claude'
+        backend=_DeferredChatBackend(lambda:_backend(args,cfg_file),kind)
+    else:
+        try:backend=_backend(args,cfg_file)
+        except (RuntimeError,SystemExit) as exc:return _fail(str(exc))
+        if backend is None:return _fail('chat requires an LLM backend')
     from . import sessions
     resumed = None
     if args.journal:
@@ -876,6 +940,8 @@ def cmd_chat(args) -> int:
     else:
         resumed = _pick_session(root, getattr(args, "resume", None))
         if resumed is False:
+            if browser is not None:
+                browser.close()
             return 1
         journal_path = resumed.path if resumed else sessions.new_path(root)
     journal = Journal(str(journal_path))
@@ -926,8 +992,8 @@ def cmd_chat(args) -> int:
         conv.tool_call = tool_call
     try:
         if args.ask:
-            print(conv.ask(args.ask))
-            return 0
+            return 0 if dispatch(conv,root,args.ask,runner=runner,browser=browser,
+                                 confirm=False,classify_fallback=False) else 1
         from . import tui
         if not tui.interactive() and sys.stdout.isatty():
             # A terminal that could be styled but isn't: say why, once,
@@ -957,25 +1023,27 @@ def cmd_chat(args) -> int:
         elif resumed:
             print(f"resumed {resumed.id} ({restored} exchanges)")
 
+        voice_controls = _voice_controls(args, cfg_file)
         if getattr(args, "voice", False):
             vs = _voice_session(args, cfg_file, editor)
             if vs is None:
                 return 1
-            print(ui.dim(f"  voice: {vs.stt.id} listening {ui.SEP} {vs.tts.id} "
-                         f"speaking {ui.SEP} {voice.LISTEN_HINT}"))
-            return repl(conv, root, input_fn=vs.read, output_fn=vs.write,
-                        runner=runner, busy=tui.spinner, greet=False)
+            voice_controls.attach(vs, responses_enabled=getattr(vs, 'speak_replies', True))
+            print(ui.dim('  ' + voice_controls.status() + ' ' + voice.LISTEN_HINT))
 
         if editor is not None:
             return repl(conv, root,
-                        input_fn=_first_then(getattr(args, "prompt", None), editor.read),
-                        runner=runner, busy=tui.spinner, greet=False,
+                        input_fn=_first_then(getattr(args, "prompt", None),
+                            _browser_input(editor.read,browser,editor.state.history)),
+                        runner=runner,browser=browser,busy=tui.spinner,greet=False,
                         output_fn=tui.say,
                         commands=_session_commands(args, root, backend,
-                                                   journal_path, profile))
+                                                   journal_path, profile), voice=voice_controls)
         return repl(conv, root, input_fn=_first_then(getattr(args, "prompt", None), input),
-                    runner=runner)
+                    runner=runner,browser=browser, voice=voice_controls)
     finally:
+        if browser is not None:
+            browser.close()
         if journal is not None:
             journal.close()
         for srv in servers.values():
@@ -2007,6 +2075,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("url")
     p.add_argument("--max-chars", type=int, default=3500)
     p.set_defaults(fn=cmd_browse)
+
+    from .browser import add_parser as add_browser_parser
+    add_browser_parser(sub)
 
     p = sub.add_parser("research", help="propose a provisional domain result")
     p.add_argument("task")

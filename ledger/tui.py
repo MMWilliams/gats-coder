@@ -28,6 +28,8 @@ COMMANDS = [
     ("/save", "write the transcript to a file"),
     ("/status", "model, permissions, session"),
     ("/sessions", "earlier sessions in this project"),
+    ("/voice-input", "toggle local push-to-talk input"),
+    ("/voice-response", "toggle spoken replies and task updates"),
     ("/exit", "leave the session"),
 ]
 

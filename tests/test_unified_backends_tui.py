@@ -72,6 +72,8 @@ def stub_server():
     t.start()
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
+    srv.server_close()
+    t.join(timeout=5)
 
 
 def test_anthropic_backend(stub_server):
