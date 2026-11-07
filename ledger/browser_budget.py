@@ -186,7 +186,10 @@ def parse_context_rejection(raw):
 
 
 class RequestBudget:
-    def __init__(self):
+    def __init__(self, *, observation_headroom=0):
+        if type(observation_headroom) is not int or not 0 <= observation_headroom <= 8192:
+            raise ValueError('observation_headroom must be an integer from 0 to 8192')
+        self.observation_headroom = observation_headroom
         self.epoch = 0
         self.usage = None
         self.anchor = None
@@ -234,6 +237,7 @@ class RequestBudget:
         uncertainty = _uncertainty(estimate)
         output = prepared.output_limit
         reserve = 0 if recovery else RECOVERY_TOKENS
+        observation_reserve = 0 if recovery else self.observation_headroom
         grammar_limit = (_grammar_resource_limit(prepared.context_limit, output, reserve)
                          if prepared.accounting_policy == OLLAMA_GRAMMAR_POLICY and prepared.grammar_bytes else None)
         reason = None
@@ -247,7 +251,7 @@ class RequestBudget:
             state, reason = 'insufficient', 'grammar_resource_limit'
         elif estimate+uncertainty+output > prepared.context_limit:
             state, reason = 'insufficient', 'estimated_request_and_output_exceed_capacity'
-        elif not recovery and estimate+uncertainty+output+reserve > prepared.context_limit:
+        elif not recovery and estimate+uncertainty+output+reserve+observation_reserve > prepared.context_limit:
             state, reason = 'recovery', 'reserved_checkpoint_capacity_reached'
         else:
             state = 'normal'
@@ -264,6 +268,7 @@ class RequestBudget:
             'accounting_policy':prepared.accounting_policy, 'grammar_resource_limit_bytes':grammar_limit,
             'context_limit':prepared.context_limit,
             'output_reserve':output, 'recovery_reserve':reserve, 'recovery':bool(recovery),
+            'observation_reserve':observation_reserve,
             'recovery_attempts':self.recovery_attempts, 'recovery_attempt_limit':RECOVERY_ATTEMPTS,
             'recovery_generated_tokens':self.recovery_measured if self.recovery_usage_known else None,
             'recovery_budget_charged_tokens':self.recovery_spent,

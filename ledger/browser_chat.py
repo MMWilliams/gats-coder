@@ -57,7 +57,8 @@ class BrowserChat:
     def __init__(self, root, *, model_factory=LocalOllama, browser_factory=Browser,
                  prompt_credentials=prompt_logins, headless=False, output=None,
                  max_tools=1000, context_chars=120000, actor_thinking=None,
-                 router_model_factory=None, actor_json_tools=False, completion_protocol='legacy'):
+                 router_model_factory=None, actor_json_tools=False, completion_protocol='legacy',
+                 actor_output_tokens=None, actor_context_headroom=None, pause_on_output_limit=False):
         completion_protocol=validate_completion_protocol(completion_protocol)
         if type(max_tools) is not int or not 1 <= max_tools <= 1000:
             raise ValueError('max_tools must be an integer from 1 to 1000')
@@ -65,12 +66,21 @@ class BrowserChat:
             raise ValueError('actor_thinking must be true, false, or None for model capability defaults')
         if type(actor_json_tools) is not bool:
             raise ValueError('actor_json_tools must be true or false')
+        if type(pause_on_output_limit) is not bool:
+            raise ValueError('pause_on_output_limit must be true or false')
+        if actor_output_tokens is not None and (type(actor_output_tokens) is not int or not 1 <= actor_output_tokens <= 8192):
+            raise ValueError('actor_output_tokens must be an integer from 1 to 8192')
+        if actor_context_headroom is not None and (type(actor_context_headroom) is not int or not 0 <= actor_context_headroom <= 8192):
+            raise ValueError('actor_context_headroom must be an integer from 0 to 8192')
         self.root=Path(root).resolve()
         self.output=Path(output) if output is not None else Path.home()/'Ledger Browser'
         self.model_factory=model_factory;self.browser_factory=browser_factory
         self.router_model_factory=model_factory if router_model_factory is None else router_model_factory
         self.actor_thinking=actor_thinking
         self.actor_json_tools=actor_json_tools
+        self.actor_output_tokens=actor_output_tokens
+        self.actor_context_headroom=actor_context_headroom
+        self.pause_on_output_limit=pause_on_output_limit
         self.completion_protocol=completion_protocol
         self.prompt_credentials=prompt_credentials;self.headless=headless
         self.max_tools=max_tools;self.context_chars=context_chars
@@ -181,13 +191,30 @@ class BrowserChat:
                 except Exception as exc:raise RuntimeError(self.redact(str(exc))) from None
 
     def _start(self, logins=None):
-        model=self.model_factory(thinking=self.actor_thinking);model.json_tools=self.actor_json_tools
+        options={'thinking':self.actor_thinking}
+        if self.actor_output_tokens is not None:options['output_tokens']=self.actor_output_tokens
+        if self.actor_context_headroom is not None:options['context_headroom']=self.actor_context_headroom
+        model=self.model_factory(**options);model.json_tools=self.actor_json_tools
         terminal=({'completion_protocol':self.completion_protocol} if self.completion_protocol!='legacy' else {})
         if terminal:model.completion_protocol=self.completion_protocol
+        if self.pause_on_output_limit:terminal['pause_on_output_limit']=True
         model.preflight()
         browser=self.browser_factory(self.output,headless=self.headless,**({'logins':logins} if logins is not None else {}))
         self._model=model;self._browser=browser
         self._agent=BrowserAgent(model,browser,max_tools=self.max_tools,context_chars=self.context_chars,**terminal)
+
+    @property
+    def context_status(self):
+        return (self._agent.context_status if self._agent is not None
+                else {'state':'idle','reason':None,'can_resume':False,'provider':None})
+
+    def resume(self, progress=None):
+        if self._agent is None or not self._agent.paused:
+            raise ValueError('No paused browser request is available to resume')
+        try:
+            return self.redact(self._agent.resume(progress))
+        except Exception as exc:
+            raise RuntimeError(self.redact(str(exc))) from None
 
     def ask(self, text, progress=None):
         if self._routed_text!=text:

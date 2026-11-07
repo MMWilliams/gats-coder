@@ -489,11 +489,21 @@ def operator_http_diagnostic(error, *, redact=None, protected_values=()):
     return result
 
 
+class ModelOutputLimitError(RuntimeError):
+    """The provider stopped before a complete model decision was available."""
+
+
 class LocalOllama:
     def __init__(self, model=DEFAULT_MODEL, base_url="http://127.0.0.1:11434",
-                 timeout=180, *, thinking=None):
+                 timeout=180, *, thinking=None, output_tokens=8192, context_headroom=0):
         if thinking is not None and type(thinking) is not bool:
             raise ValueError('thinking must be true, false, or None for model capability defaults')
+        if type(output_tokens) is not int or not 1 <= output_tokens <= 8192:
+            raise ValueError('output_tokens must be an integer from 1 to 8192')
+        if type(context_headroom) is not int or not 0 <= context_headroom <= 8192:
+            raise ValueError('context_headroom must be an integer from 0 to 8192')
+        self.output_tokens = output_tokens
+        self.context_headroom = context_headroom
         self.base_url = local_url(base_url)
         self.model = model
         self.timeout = timeout
@@ -512,7 +522,8 @@ class LocalOllama:
         # through a class attribute or borrow another router/actor instance.
         value = getattr(self, '_request_budget', None)
         if value is None:
-            value = self._request_budget = RequestBudget()
+            value = self._request_budget = RequestBudget(
+                observation_headroom=getattr(self, 'context_headroom', 0))
         return value
 
     @property
@@ -760,7 +771,7 @@ class LocalOllama:
             self.json_tools = True
             return self._json_chat(messages, tools, recovery=recovery)
         if response.get("done_reason") == "length":
-            raise RuntimeError("Model response reached its token limit; narrow the request")
+            raise ModelOutputLimitError("Model response reached its token limit; narrow the request")
         message = response.get("message")
         if not isinstance(message, dict):
             raise RuntimeError("Local Ollama returned no message")
@@ -771,7 +782,8 @@ class LocalOllama:
         # https://huggingface.co/Qwen/Qwen3-8B#best-practices
         return {"temperature": 0.6 if getattr(self, 'thinking', False) else 0.7,
                 "top_p": 0.95 if getattr(self, 'thinking', False) else 0.8, "top_k": 20,
-                "min_p": 0, "num_ctx": 32768, "num_predict": 8192}
+                "min_p": 0, "num_ctx": 32768,
+                "num_predict": getattr(self, 'output_tokens', 8192)}
 
     @staticmethod
     def _json_protocol(tools, *, completion_protocol=LEGACY_PROTOCOL):
@@ -798,7 +810,7 @@ class LocalOllama:
     def _json_chat(self, messages, tools, *, recovery=False):
         response = self._dispatch_prepared(self.prepare_request(messages, tools, transport='json', recovery=recovery), recovery=recovery)
         if response.get("done_reason") == "length":
-            raise RuntimeError("Model response reached its token limit; narrow the request")
+            raise ModelOutputLimitError("Model response reached its token limit; narrow the request")
         content = response.get("message", {}).get("content", "")
         try:
             decision = parse_json_decision(json.loads(content, object_pairs_hook=_json_object,
@@ -2027,7 +2039,11 @@ class Browser:
 
 class BrowserAgent:
     def __init__(self, model, browser, max_tools=30, context_chars=70_000,
-                 check_complete=None, completion_protocol=LEGACY_PROTOCOL):
+                 check_complete=None, completion_protocol=LEGACY_PROTOCOL,
+                 pause_on_output_limit=False):
+        if type(pause_on_output_limit) is not bool:
+            raise ValueError('pause_on_output_limit must be true or false')
+        self.pause_on_output_limit = pause_on_output_limit
         self.completion_protocol = validate_completion_protocol(completion_protocol)
         if self.completion_protocol == TASK_FINISH_PROTOCOL and check_complete is not None:
             raise ValueError('task_finish-v1 cannot use a check_complete callback')
@@ -2040,6 +2056,9 @@ class BrowserAgent:
         self.exhausted = False
         self.check_complete = check_complete
         self._provider_recovery = False
+        self.paused = False
+        self.pause_reason = None
+        self._pending_request = None
         self._reset_terminal()
 
     def _sync_completion_protocol(self):
@@ -2095,8 +2114,31 @@ class BrowserAgent:
 
     def _provider_incomplete(self):
         self.exhausted = True
+        self.paused = True
+        self.pause_reason = 'context_budget'
         return ('Provider context budget cannot safely continue. The task is incomplete; '
                 'any explicitly saved notebook records and sources remain available.')
+
+    @property
+    def context_status(self):
+        """Safe host telemetry; excludes task text, page content and credentials."""
+        telemetry = getattr(self.model, 'budget_telemetry', None)
+        return {'state': 'paused' if self.paused else 'idle',
+                'reason': self.pause_reason, 'can_resume': bool(self.paused and self._pending_request is not None),
+                'provider': deepcopy(telemetry()) if callable(telemetry) else None}
+
+    def resume(self, progress=None):
+        """Explicit host retry of a paused request; never relax a budget or readback."""
+        if not self.paused or self._pending_request is None:
+            raise ValueError('No paused browser request is available to resume')
+        self._sync_completion_protocol()
+        self.paused = False
+        self.pause_reason = None
+        self.exhausted = False
+        result = self._run_request(progress)
+        if not self.paused:
+            self._pending_request = None
+        return result
 
     def clear(self):
         """Explicit host/user conversation reset; never a model-selected action."""
@@ -2105,6 +2147,9 @@ class BrowserAgent:
         self._reset_terminal()
         self.exhausted = False
         self._provider_recovery = False
+        self.paused = False
+        self.pause_reason = None
+        self._pending_request = None
         pressure = getattr(self.browser, 'set_provider_context_pressure', None)
         if callable(pressure):
             pressure(False)
@@ -2171,10 +2216,20 @@ class BrowserAgent:
         self._reset_terminal()
         redact = getattr(self.browser, 'redact', lambda text: text)
         request = redact(request)
+        self._pending_request = request
+        self.paused = False
+        self.pause_reason = None
         self.messages.append({"role": "user", "content": request})
         begin_reference_request = getattr(self.browser, 'begin_reference_request', None)
         if begin_reference_request is not None:
             begin_reference_request()
+        result = self._run_request(progress)
+        if not self.paused:
+            self._pending_request = None
+        return result
+
+    def _run_request(self, progress=None):
+        redact = getattr(self.browser, 'redact', lambda text: text)
         used = 0
         while True:
             self._compact_observations()
@@ -2191,6 +2246,8 @@ class BrowserAgent:
             readback_required = getattr(self.browser, 'context_readback_required', None)
             if not tools and callable(readback_required) and readback_required():
                 self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'readback_unavailable'
                 return ('Retained checkpoint readback is required, but no permitted reader is available. '
                         'The task is incomplete; saved notebook records and sources remain available.')
             assess = getattr(self.model, 'context_assessment', None)
@@ -2212,6 +2269,8 @@ class BrowserAgent:
                 context_size = len(json.dumps({'messages': context_history, 'tools': tools}, ensure_ascii=False))
             if context_size > self.context_chars:
                 self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'transcript_size'
                 return "Context limit reached. Use /clear and restate the remaining task; browser and datasets are still available."
             try:
                 message = (self.model.chat(self.messages, tools, recovery=True) if self._provider_recovery
@@ -2220,6 +2279,14 @@ class BrowserAgent:
                 # Actual dispatch/fallback has its own admission check. Never
                 # blindly repeat a request rejected at that lower boundary.
                 return self._provider_incomplete()
+            except ModelOutputLimitError:
+                if not self.pause_on_output_limit:
+                    raise
+                self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'output_limit'
+                return ('Paused: the model reached its output limit before producing a complete decision. '
+                        'The task and browser remain available for explicit resume; no partial action was executed.')
             serialized = json.dumps(message, ensure_ascii=False)
             if redact(serialized) != serialized:
                 raise RuntimeError('Model output matched a private credential value; stopped before dispatch')
@@ -2335,6 +2402,8 @@ class BrowserAgent:
                     return reply
             if used >= self.max_tools:
                 self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'tool_limit'
                 return f"Stopped after {used} tool calls. The task may be incomplete; ask to continue or increase --max-tools."
 
 
