@@ -88,5 +88,6 @@ export function pauseExplanation(reason, requiresReview = false) {
     transcript_size: 'The conversation needs a checkpoint before continuing.',
     tool_limit: 'The action allowance was reached. Review the current result before resuming.',
     approval_denied: 'The action was declined. Review the task before choosing to resume.',
-    approval_timeout: 'Approval expired. Your task is retained; a new action needs a new approval.'})[reason] || 'This task is paused. Review the current result and any messages before resuming.';
+    approval_timeout: 'Approval expired. Your task is retained; a new action needs a new approval.',
+    proposed: 'Ledger prepared this. Tap Start to review it; nothing is sent until you approve.'})[reason] || 'This task is paused. Review the current result and any messages before resuming.';
 }

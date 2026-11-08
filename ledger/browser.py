@@ -1041,7 +1041,7 @@ class WorkReferenceLoopError(RuntimeError):
 
 
 class Browser:
-    def __init__(self, output: Path, *, headless=False, runtime=None, logins=None):
+    def __init__(self, output: Path, *, headless=False, runtime=None, logins=None, profile=None):
         # Snapshot the supplied bundle: caller mutation must not retarget an
         # active session or turn its private-credential policy on/off.
         self.logins = deepcopy(logins) if logins is not None else None
@@ -1081,7 +1081,10 @@ class Browser:
             # Explicit config avoids inheriting a user's Chrome channel/profile.
             config = self.scratch / "config.json"
             config.write_text(json.dumps({"browser": {
-                "browserName": "chromium", "isolated": True,
+                # A profile keeps one deliberate sign-in (Ledger Remote);
+                # every other caller stays in an in-memory isolated profile.
+                "browserName": "chromium", "isolated": profile is None,
+                **({"userDataDir": str(Path(profile).resolve())} if profile is not None else {}),
                 "launchOptions": {"channel": "chromium", "headless": headless,
                                   "chromiumSandbox": True},
                 "contextOptions": {"serviceWorkers": "block", **({'acceptDownloads': False} if self._credential_mode else {})}},
@@ -1094,8 +1097,10 @@ class Browser:
                 env.pop(key, None)
             command = [shutil.which("node"),
                        str(self.runtime / "node_modules/@playwright/mcp/cli.js"),
-                       "--config", str(config), "--isolated", "--no-webmcp",
+                       "--config", str(config), "--no-webmcp",
                        "--sandbox", "--caps", "vision,pdf", "--ignore-roots"]
+            if profile is None:
+                command.insert(4, "--isolated")
             if headless:
                 command.append("--headless")
             self.server = MCPServer("browser", command, timeout=40, call_timeout=90,

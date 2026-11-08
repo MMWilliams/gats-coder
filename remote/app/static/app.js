@@ -125,9 +125,9 @@ function renderTasks() {
   if (active) {
     $('active-task-label').textContent = `${stateLabel(active.state)} · ${active.text || 'Your task'}`;
     $('resume-button').hidden = !['paused', 'failed'].includes(active.state);
-    $('resume-button').textContent = active.requires_review ? 'Review & resume' : 'Resume';
+    $('resume-button').textContent = active.requires_review ? 'Review & resume' : active.reason === 'proposed' ? 'Start' : 'Resume';
     $('cancel-button').hidden = ['completed', 'failed', 'cancelled'].includes(active.state);
-    $('task-notice-title').textContent = active.requires_review ? 'Earlier action outcome is uncertain' : active.state === 'completed' ? 'Review the reported result' : 'Your task is retained';
+    $('task-notice-title').textContent = active.requires_review ? 'Earlier action outcome is uncertain' : active.state === 'completed' ? 'Review the reported result' : active.reason === 'proposed' ? 'Ready for your review' : 'Your task is retained';
     $('task-notice-text').textContent = active.requires_review && active.state === 'cancelled'
       ? 'The task is stopped, but an earlier action may have run. Inspect the desktop to determine its outcome.'
       : active.requires_review ? (active.attention || pauseExplanation(active.reason, true))

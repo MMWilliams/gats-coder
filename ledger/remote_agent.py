@@ -6,12 +6,14 @@ from __future__ import annotations
 import argparse
 import base64
 from copy import deepcopy
+from datetime import datetime,timezone
 import io
 import json
 import logging
 import os
 from pathlib import Path
 import socket
+import subprocess
 import threading
 import time
 import urllib.request
@@ -21,6 +23,10 @@ from .browser import HostCancelled,HostPaused,HostControlSignal
 
 READ_BROWSER_TOOLS = {'browser_snapshot','browser_tabs','browser_find','browser_take_screenshot',
     'browser_console_messages','browser_network_requests','browser_credentials'}
+# Outbox file names map to fixed task identities, so a re-written or
+# re-scanned draft can never become a second task (or a second send).
+OUTBOX_NAMESPACE=uuid.UUID('6f1d8e57-2b1c-4f0e-9a51-0c3c1e7b9d24')
+LOCAL_WORK_SECONDS=30
 
 Cancelled=HostCancelled
 
@@ -52,7 +58,8 @@ class Worker:
         self.desktop=desktop
         self.lock=threading.RLock(); self.active=None; self.thread=None
         self.cancel=threading.Event(); self.approvals={}; self.sessions={};self.commands={}
-        self.stop=threading.Event();self.last_heartbeat=0
+        self.stop=threading.Event();self.last_heartbeat=0;self.last_local=0
+        self.registered=set();self.jobs_running=set()
         for identity,command,state in self.store.tasks():
             if command.get('type')=='task':
                 self.state(identity,state,command.get('text',''))
@@ -66,6 +73,7 @@ class Worker:
         command=saved[0] if saved else {}
         pending=bool(command.get('_pending_input') or command.get('_pending_browser'))
         value=dict(type='task',task_id=identity,state=state,command_type=command.get('type','task'),requires_review=False)
+        if command.get('_proposed') and state=='paused':value['reason']='proposed'
         if pending:
             value.update(reason='uncertain_action',requires_review=True)
         value.update(metadata)
@@ -159,6 +167,9 @@ class Worker:
         shot=self.desktop.observe();self.emit(identity,shot);return shot
 
     def execute(self,identity,command,resume):
+        if command.pop('_proposed',False):
+            # First Start of a prepared draft is a fresh run, not a recovery.
+            resume=False;self.store.update(identity,command)
         self.state(identity,'running',command.get('text',''))
         try:
             if resume and (command.get('_pending_input') or command.get('_pending_browser')):
@@ -174,6 +185,9 @@ class Worker:
                 self.store.update(identity,command)
             if command['type']=='observe':self.observe(identity);self.finish(identity,'completed')
             elif command['mode']=='desktop':self.run_desktop(identity,command,resume)
+            elif command['mode']=='email':self.run_email(identity,command)
+            # A crash between accepting and announcing a notice leaves it resumable; never run it as a browser task.
+            elif command['mode']=='notice':self.finish(identity,'completed')
             else:self.run_browser(identity,command,resume)
         except Cancelled:self.state(identity,'cancelled')
         except HostPaused as exc:
@@ -221,16 +235,19 @@ class Worker:
         # BrowserAgent records this actual result before checking host control.
         return result
 
+    def emit_image(self,identity,image,title):
+        from PIL import Image
+        with Image.open(image) as source:
+            source.thumbnail((1280,800));stream=io.BytesIO();source.convert('RGB').save(stream,format='JPEG',quality=65)
+            self.emit(identity,dict(type='screenshot',data='data:image/jpeg;base64,'+base64.b64encode(stream.getvalue()).decode(),
+                observation_id=str(uuid.uuid4()),width=source.width,height=source.height,title=title))
+
     def browser_preview(self,identity,browser):
         try:
             result=browser.server.call_result('browser_take_screenshot',{'scale':'css'})
             content=next((item for item in result.get('content',[]) if item.get('type')=='image'),None)
             if content is None:return
-            from PIL import Image
-            with Image.open(io.BytesIO(base64.b64decode(content['data']))) as source:
-                source.thumbnail((1280,800));stream=io.BytesIO();source.convert('RGB').save(stream,format='JPEG',quality=65)
-                self.emit(identity,dict(type='screenshot',data='data:image/jpeg;base64,'+base64.b64encode(stream.getvalue()).decode(),
-                    observation_id=str(uuid.uuid4()),width=source.width,height=source.height,title='Ledger isolated browser'))
+            self.emit_image(identity,io.BytesIO(base64.b64decode(content['data'])),'Ledger browser')
         except Exception:
             # Preview failure is visible but is never represented as task success.
             self.emit(identity,dict(type='message',role='system',text='Browser preview unavailable; task observations remain in the activity log.'))
@@ -240,6 +257,9 @@ class Worker:
         from .browser_chat import BrowserChat
         worker=self
         class GuardedBrowser(Browser):
+            def __init__(self,*args,**kwargs):
+                # One persistent profile keeps the operator's own sign-ins (TextFree).
+                super().__init__(*args,profile=worker.home/'browser-profile',**kwargs)
             def call(self,name,arguments):
                 return worker.browser_call(identity,name,arguments,super().call,
                     preview=lambda:worker.browser_preview(identity,self))
@@ -402,8 +422,124 @@ class Worker:
         self.finish(identity,'paused')
         self.emit(identity,dict(type='message',role='assistant',text='Action allowance reached. Task retained for explicit resume.'))
 
+    def run_email(self,identity,command):
+        from . import mailbox
+        draft=command['email']
+        self.approve(identity,'send_email',{k:draft[k] for k in ('to','subject','body')})
+        self.host_control()
+        # Writeahead: a crash from here on is an uncertain send, never a silent resend.
+        command['_pending_input']={'action':'send_email','to':draft['to'],'subject':draft['subject'],
+            'outcome':'unknown until Gmail accepts it'}
+        self.store.update(identity,command)
+        try:message_id=mailbox.send(draft['from'],draft['to'],draft['subject'],draft['body'],
+            in_reply_to=draft.get('in_reply_to'),references=draft.get('references'))
+        except Exception as exc:
+            self.emit(identity,dict(type='message',role='system',text=str(exc)[:1000]))
+            raise HostPaused(reason='uncertain_action',uncertain=True) from None
+        receipt={'task_id':identity,'channel':'email','to':draft['to'],'subject':draft['subject'],
+            'message_id':message_id,'sent_at':datetime.now(timezone.utc).isoformat(timespec='seconds')}
+        command.pop('_pending_input',None);command['_receipt']=receipt
+        try:self.store.update(identity,command)
+        except Exception as exc:raise HostPaused(reason='uncertain_action',uncertain=True) from exc
+        if command.get('receipt_log'):
+            try:
+                with open(command['receipt_log'],'a',encoding='utf-8') as log:log.write(json.dumps(receipt)+'\n')
+            except OSError as exc:logging.warning('Receipt log not written: %s',type(exc).__name__)
+        self.emit(identity,dict(type='message',role='system',model_claim=False,
+            text=f"Gmail accepted the email to {draft['to']} ({message_id}). Delivery and a reply aren't confirmed."))
+        self.finish(identity,'completed')
+
+    @staticmethod
+    def outbox_command(item):
+        kind=item['kind'];title=item['title']
+        if kind not in {'notice','email','browser'} or not isinstance(title,str) or not title.strip():
+            raise ValueError('Unsupported outbox item')
+        command={'type':'task','mode':kind,'text':title[:300],'origin':'agent'}
+        if kind=='notice':
+            command.update(body=str(item['body'])[:12000],image=item.get('image'))
+        elif kind=='email':
+            draft={k:item[k] for k in ('from','to','subject','body','in_reply_to','references') if item.get(k)}
+            if not all(isinstance(draft.get(k),str) and draft[k].strip() for k in ('from','to','subject','body')):
+                raise ValueError('Email draft needs from, to, subject and body')
+            log=item.get('receipt_log')
+            if log is not None and not (isinstance(log,str) and log.endswith('.jsonl') and Path(log).is_absolute()):
+                raise ValueError('receipt_log must be an absolute .jsonl path')
+            command.update(email=draft,receipt_log=log,_proposed=True)
+        else:
+            task=item['task']
+            if not isinstance(task,str) or not 1<=len(task)<=12000:raise ValueError('Browser task text required')
+            command.update(text=task,_proposed=True)
+        return command
+
+    def ingest_outbox(self):
+        folder=self.home/'outbox'
+        for path in sorted(folder.glob('*.json')) if folder.is_dir() else []:
+            identity=str(uuid.uuid5(OUTBOX_NAMESPACE,path.name))
+            try:command=self.outbox_command(json.loads(path.read_text(encoding='utf-8')))
+            except (OSError,ValueError,KeyError,TypeError) as exc:
+                (folder/'rejected').mkdir(exist_ok=True);path.replace(folder/'rejected'/path.name)
+                logging.warning('Outbox item rejected: %s',type(exc).__name__);continue
+            if self.store.accept(identity,command):
+                if command['mode']=='notice':
+                    self.state(identity,'completed',command['text'])
+                    self.emit(identity,dict(type='message',role='assistant',model_claim=False,text=command['body']))
+                    if command.get('image'):
+                        try:self.emit_image(identity,command['image'],command['text'])
+                        except OSError:logging.warning('Notice image unavailable')
+                else:
+                    self.state(identity,'paused',command['text'])
+                    preview=command['email'] if command['mode']=='email' else {'browser task':command['text']}
+                    self.emit(identity,dict(type='message',role='system',model_claim=False,
+                        text='Prepared for your review:\n'+'\n'.join(f'{k}: {v}' for k,v in preview.items() if k!='from')))
+            (folder/'done').mkdir(exist_ok=True);path.replace(folder/'done'/path.name)
+
+    def run_due_jobs(self,now=None):
+        """jobs.json: [{name, cwd, argv, at:["08:00",...], timeout?}]. Each job runs once
+        for its latest due slot today (catch-up after downtime); the slot is recorded
+        before the run, so a crash never repeats it."""
+        path=self.home/'jobs.json'
+        if not path.exists():return
+        now=now or datetime.now();ledger_path=self.home/'jobs-state.json'
+        done=json.loads(ledger_path.read_text(encoding='utf-8')) if ledger_path.exists() else {}
+        for job in json.loads(path.read_text(encoding='utf-8')):
+            slots=sorted(datetime.strptime(slot,'%H:%M').strftime('%H:%M') for slot in job['at'])
+            due=[slot for slot in slots if now.strftime('%H:%M')>=slot]
+            if not due or job['name'] in self.jobs_running:continue
+            key=f"{now:%Y-%m-%d} {due[-1]}"
+            if done.get(job['name'])==key:continue
+            done[job['name']]=key;temp=ledger_path.with_suffix('.tmp')
+            temp.write_text(json.dumps(done,indent=1),encoding='utf-8');temp.replace(ledger_path)
+            self.jobs_running.add(job['name'])
+            threading.Thread(target=self.run_job,args=(job,key),daemon=True).start()
+
+    def run_job(self,job,key):
+        try:
+            result=subprocess.run(job['argv'],cwd=job['cwd'],capture_output=True,encoding='utf-8',errors='replace',
+                timeout=job.get('timeout',1800),creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            failure=None if result.returncode==0 else f'exit {result.returncode}\n'+(result.stdout+result.stderr)[-1500:]
+        except (OSError,subprocess.TimeoutExpired) as exc:failure=type(exc).__name__
+        finally:self.jobs_running.discard(job['name'])
+        if failure:
+            folder=self.home/'outbox';folder.mkdir(exist_ok=True)
+            name=f"job-failed-{job['name']}-{key.replace(' ','-').replace(':','')}.json"
+            (folder/name).write_text(json.dumps({'kind':'notice','title':f"{job['name']} failed ({key})",
+                'body':failure}),encoding='utf-8')
+
+    def local_work(self):
+        if time.monotonic()-self.last_local<LOCAL_WORK_SECONDS:return
+        self.last_local=time.monotonic()
+        for step in (self.run_due_jobs,self.ingest_outbox):
+            try:step()
+            except Exception as exc:logging.warning('Local work %s failed: %s',step.__name__,type(exc).__name__)
+
     def tick(self):
+        self.local_work()
         for packet in self.store.pending():
+            if packet['id'] not in self.registered:
+                saved=self.store.get(packet['id'])
+                if saved and saved[0].get('origin')=='agent':
+                    self.relay.call('/api/agent/tasks',{'id':packet['id']})
+                self.registered.add(packet['id'])
             self.relay.call('/api/events',packet);self.store.delivered(packet['event_id'])
         if time.monotonic()-self.last_heartbeat>10:
             self.relay.call('/api/agent/heartbeat',{});self.last_heartbeat=time.monotonic()
@@ -424,8 +560,17 @@ class Worker:
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',required=True)
+    parser.add_argument('--sign-in',metavar='URL',help='open the persistent browser profile for a one-time local sign-in')
     args=parser.parse_args();config=read_config(args.config)
     data=Path(config['data_dir']);data.mkdir(parents=True,exist_ok=True)
+    if args.sign_in:
+        from .browser import Browser
+        browser=Browser(data/'browser',profile=data/'browser-profile')
+        try:
+            browser.server.call_result('browser_navigate',{'url':args.sign_in})
+            input('Sign in inside the Chromium window, then press Enter here to close it. ')
+        finally:browser.close()
+        return
     # One local worker owns the durable queue and native input at a time.
     import msvcrt
     with (data/'agent.lock').open('a+b') as lock:

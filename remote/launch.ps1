@@ -1,4 +1,4 @@
-param([switch]$Stop)
+param([switch]$Stop, [string]$SignIn)
 $ErrorActionPreference = 'Stop'
 if ($Stop) {
     Stop-ScheduledTask -TaskName LedgerRemoteAgent
@@ -7,6 +7,12 @@ if ($Stop) {
 }
 $runtime = Join-Path $env:USERPROFILE '.ledger\remote\runtime'
 $python = Join-Path $env:USERPROFILE 'miniconda3\python.exe'
+if ($SignIn) {
+    # Opens Ledger's persistent browser profile here, at the PC, for a one-time sign-in.
+    Set-Location $runtime
+    & $python -B -m ledger.remote_agent --config (Join-Path $env:USERPROFILE '.ledger\remote\config.dpapi') --sign-in $SignIn
+    exit
+}
 $task = Get-ScheduledTask -TaskName LedgerRemoteAgent
 if ($task.State -ne 'Running') { Start-ScheduledTask -TaskName LedgerRemoteAgent }
 for ($attempt=0; $attempt -lt 10; $attempt++) {

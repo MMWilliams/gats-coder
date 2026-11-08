@@ -267,6 +267,18 @@ def create_app(db_path=None, *, control_hash=None, agent_hash=None, origin=None,
                          (clock(), command_id))
         return {'id': command_id, 'state': 'acked'}
 
+    @app.post('/api/agent/tasks')
+    async def agent_task(request: Request):
+        # Work the desktop starts itself (scheduled jobs, drafts) needs a
+        # mailbox row so its encrypted events can be delivered. No payload.
+        command_id = identifier((await body(request, {'id'}))['id'])
+        with database() as conn:
+            if not conn.execute('SELECT 1 FROM commands WHERE id=?', (command_id,)).fetchone():
+                capacity(conn, '', 'commands')
+                conn.execute("INSERT INTO commands(id,digest,state,created,acknowledged) VALUES(?,?,'acked',?,?)",
+                             (command_id, 'agent', clock(), clock()))
+        return {'id': command_id, 'state': 'acked'}
+
     @app.post('/api/agent/heartbeat')
     async def heartbeat(request: Request):
         await body(request, set())

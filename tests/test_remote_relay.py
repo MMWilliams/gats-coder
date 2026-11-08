@@ -137,6 +137,24 @@ def test_events_opaque_cursors_duplicates_and_restart(relay):
     assert restarted.get('/api/events?after=-1', headers=C).status_code == 400
 
 
+def test_agent_registered_task_accepts_events_once_and_only_for_agent(relay):
+    client, options, _ = relay
+    task, bad = uid(), {'Authorization': 'Bearer wrong'}
+    for headers in (C, {}, bad):
+        assert client.post('/api/agent/tasks', headers=headers, json={'id': task}).status_code == 401
+    event = {'id': task, 'event_id': uid(), 'payload': payload(b'agent notice')}
+    assert client.post('/api/events', headers=A, json=event).status_code == 404
+    for _ in range(2):
+        assert client.post('/api/agent/tasks', headers=A, json={'id': task}).json() == {'id': task, 'state': 'acked'}
+    assert client.post('/api/events', headers=A, json=event).status_code == 200
+    with closing(sqlite3.connect(options['db_path'])) as conn:
+        assert conn.execute('SELECT state,payload FROM commands WHERE id=?', (task,)).fetchall() == [('acked', None)]
+    assert client.get('/api/agent/next', headers=A).json() is None
+    queued = put(client)
+    assert client.post('/api/agent/tasks', headers=A, json={'id': queued['id']}).status_code == 200
+    assert client.get('/api/agent/next', headers=A).json()['id'] == queued['id']
+
+
 @pytest.mark.parametrize('bad', [
     {'v': 1, 'nonce': 'password', 'ciphertext': 'hello'},
     {'v': True, 'nonce': 'MTIzNDU2Nzg5MDEy', 'ciphertext': 'QUFBQUFBQUFBQUFBQUFBQQ=='},
