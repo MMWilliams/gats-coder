@@ -33,13 +33,9 @@ Worktree C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control, bran
 
 # 5. Exact next step
 
-1. User runs the relay deploy (cwd matters, PowerShell's bash is WSL):
-   `cd C:\Users\reese\teqri-cloud; & 'C:\Program Files\Git\bin\bash.exe' scripts/deploy-ssh.sh --site ledger --repo /c/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control/remote --kind service --svc-app app.main:app`
-   Verify: https://ledger.66-175-212-149.sslip.io/api/health 200, app.js served contains 'proposed'.
-2. User stores the Gmail app password: `cd ~\.ledger\remote\runtime; python -m ledger setup --key gmail`.
-3. User signs into TextFree: `ledger-remote -SignIn https://messages.textfree.com`.
-4. Enable jobs: rename ~/.ledger/remote/data/jobs.json.pending to jobs.json (the worker picks it up within 30 s and catches up the latest slot).
-5. Watch the phone: sweep notice with contact sheet, reply notices/drafts, four TextFree tasks (fewer if an agent already replied by email).
+1. User runs `ledger-remote -Setup` in their own PowerShell window (commit 91946e7, installed at ~/bin/ledger-remote.ps1). It deploys the relay only if its served app.js/protocol.js differ from this build, stores the Gmail app password (hidden prompt, page opened for them), opens TextFree in the persistent profile, runs jobs.json.pending once visibly, enables it, and shows the pairing QR. Agent sessions can't run it: production deploys are classifier-blocked and the prompts are interactive.
+2. Then verify: https://ledger.66-175-212-149.sslip.io/protocol.js contains 'proposed'; the phone shows the sweep notice with contact sheet, reply notices and drafts, and four TextFree tasks (fewer if an agent already replied by email).
+-Setup checks run 11-08: parse 0 errors (installed copy identical); live-relay hash compare reports stale now and current against its own bytes; jobs block runs a job once, enables byte-identical, skips on rerun, and keeps pending on a failing job; profile skip works. The deploy branch and the Gmail prompt weren't exercised (production and interactive).
 
 # 6. Test commands and current result
 
