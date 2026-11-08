@@ -44,8 +44,8 @@ Worktree C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control, bran
 # 6. Test commands and current result
 
 Workdir = this worktree; Python C:/Users/reese/miniconda3/python.exe; HTTP tests need PYTHONPATH=C:/Users/reese/outputs/ledger-remote-test-deps.
-- Remote gate + new: `python -B -m pytest tests/test_remote_outbox.py tests/test_remote_agent.py tests/test_remote_integration.py tests/test_remote_relay.py tests/test_remote_desktop_context.py tests/test_remote_desktop_terminal.py tests/test_remote_desktop_stale.py tests/test_browser_json_replay.py -q --tb=short -W error` -> 104 passed (baseline 96).
+- Remote gate + new: `python -B -m pytest tests/test_remote_outbox.py tests/test_remote_agent.py tests/test_remote_integration.py tests/test_remote_relay.py tests/test_remote_desktop_context.py tests/test_remote_desktop_terminal.py tests/test_remote_desktop_stale.py tests/test_browser_json_replay.py -q --tb=short -W error` -> 105 passed (baseline 96); length cap commit 7f4550f installed in runtime.
 - `tests/test_remote_pair.py tests/test_remote_desktop.py` -> 16 passed. Browser gate (9 files from the old handoff) -> 288 passed. `node --test tests/test_remote_ui.mjs` -> 5 passed. git diff --check clean.
 - Real Chromium profile persistence (job tmp profile_check.py): persistent readback true, isolated false.
-- ~/apartment-search: `python -B -m pytest tools/test_daily.py -q -p no:cacheprovider` -> 3 passed.
+- ~/apartment-search: `python -B -m pytest tools/test_daily.py -q -p no:cacheprovider` -> 4 passed. Independent matrix: 9 PASS, 4 GAP (gaps in .claude/TODO.md), 0 FAIL.
 - Not yet verified live: Gmail IMAP/SMTP, TextFree, relay route in production (deploy pending).
