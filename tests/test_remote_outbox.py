@@ -202,3 +202,21 @@ def test_browser_task_is_labelled_by_its_title_and_runs_its_full_text(tmp_path):
     w.state(identity, 'running', command['text'])
     assert {e['text'] for e in events(w) if e['type'] == 'task'} == {'Text Emma'}
     w.store.close()
+
+
+def test_new_browser_task_releases_the_paused_tasks_profile(tmp_path, monkeypatch):
+    closed = []
+    class Chat:
+        context_status, _agent = {}, None
+        def __init__(self, *args, **kwargs): pass
+        def ask(self, text): return 'done'
+        def close(self): closed.append(self)
+    monkeypatch.setattr('ledger.browser_chat.BrowserChat', Chat)
+    w = worker(tmp_path)
+    w.run_browser('A', {'text': 'first'}, False)
+    first = w.sessions['A']
+    w.run_browser('A', {'text': 'first again'}, False)
+    assert closed == [] and w.sessions['A'] is first
+    w.run_browser('B', {'text': 'second'}, False)
+    assert closed == [first] and list(w.sessions) == ['B']
+    w.store.close()

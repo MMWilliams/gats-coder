@@ -272,6 +272,9 @@ class Worker:
             raise RuntimeError('Use the site’s QR login or enter credentials locally in the browser. Remote password prompts are not enabled.')
         session=self.sessions.get(identity)
         if session is None:
+            # Only one Chromium can hold the persistent profile, so a paused task must let go.
+            # Resuming it later starts fresh from its saved action evidence.
+            for other in list(self.sessions):self.sessions.pop(other).close()
             def model_factory(**options):return LocalOllama(self.config['model'],**options)
             session=BrowserChat(self.root,model_factory=model_factory,browser_factory=GuardedBrowser,
                 prompt_credentials=credentials,actor_thinking=False,actor_json_tools=True,
