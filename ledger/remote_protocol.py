@@ -85,9 +85,12 @@ class Store:
         with self.lock, self.db:
             self.db.execute('INSERT INTO outbox VALUES(?,?,?)',(event_id,identity,json.dumps(envelope)))
 
-    def pending(self):
+    def pending(self, held=()):
+        # Held tasks are excluded in the query so they can't fill the batch window.
+        where = f"WHERE job_id NOT IN ({','.join('?' * len(held))})" if held else ''
         with self.lock:
-            rows = self.db.execute('SELECT job_id,event_id,payload FROM outbox LIMIT 20').fetchall()
+            rows = self.db.execute(f'SELECT job_id,event_id,payload FROM outbox {where} ORDER BY rowid LIMIT 20',
+                                   tuple(held)).fetchall()
         return [dict(id=j,event_id=e,payload=json.loads(p)) for j,e,p in rows]
 
     def delivered(self, event_id):

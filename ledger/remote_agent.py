@@ -16,10 +16,15 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 from .remote_protocol import Store, decode, read_config, unseal
 from .browser import HostCancelled,HostPaused,HostControlSignal
+
+# These mean the relay itself is unwell or refusing this worker, not one bad packet.
+RELAY_WIDE_STATUSES={401,403,408,429,502,503,504}
+EVENT_HOLD_SECONDS=60
 
 READ_BROWSER_TOOLS = {'browser_snapshot','browser_tabs','browser_find','browser_take_screenshot',
     'browser_console_messages','browser_network_requests','browser_credentials'}
@@ -59,7 +64,7 @@ class Worker:
         self.lock=threading.RLock(); self.active=None; self.thread=None
         self.cancel=threading.Event(); self.approvals={}; self.sessions={};self.commands={}
         self.stop=threading.Event();self.last_heartbeat=0;self.last_local=0
-        self.registered=set();self.jobs_running=set()
+        self.registered=set();self.jobs_running=set();self.event_holds={}
         for identity,command,state in self.store.tasks():
             if command.get('type')=='task':
                 self.state(identity,state,command.get('text',''))
@@ -536,15 +541,29 @@ class Worker:
             try:step()
             except Exception as exc:logging.warning('Local work %s failed: %s',step.__name__,type(exc).__name__)
 
+    def deliver_events(self):
+        now=time.monotonic()
+        self.event_holds={task:until for task,until in self.event_holds.items() if until>now}
+        for packet in self.store.pending(self.event_holds):
+            # A task held earlier in this batch skips its later packets, keeping its order.
+            if packet['id'] in self.event_holds:continue
+            try:
+                if packet['id'] not in self.registered:
+                    saved=self.store.get(packet['id'])
+                    if saved and saved[0].get('origin')=='agent':
+                        self.relay.call('/api/agent/tasks',{'id':packet['id']})
+                    self.registered.add(packet['id'])
+                self.relay.call('/api/events',packet);self.store.delivered(packet['event_id'])
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                if exc.code in RELAY_WIDE_STATUSES:raise
+                # One rejected task must not stall other tasks, the heartbeat or new commands.
+                logging.warning('Ledger remote event rejected: HTTP %s',exc.code)
+                self.event_holds[packet['id']]=now+EVENT_HOLD_SECONDS
+
     def tick(self):
         self.local_work()
-        for packet in self.store.pending():
-            if packet['id'] not in self.registered:
-                saved=self.store.get(packet['id'])
-                if saved and saved[0].get('origin')=='agent':
-                    self.relay.call('/api/agent/tasks',{'id':packet['id']})
-                self.registered.add(packet['id'])
-            self.relay.call('/api/events',packet);self.store.delivered(packet['event_id'])
+        self.deliver_events()
         if time.monotonic()-self.last_heartbeat>10:
             self.relay.call('/api/agent/heartbeat',{});self.last_heartbeat=time.monotonic()
         result=self.relay.call('/api/agent/next')
