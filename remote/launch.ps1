@@ -43,7 +43,14 @@ if ($Setup) {
         Push-Location (Join-Path $env:USERPROFILE 'teqri-cloud')
         try { & 'C:\Program Files\Git\bin\bash.exe' scripts/deploy-ssh.sh --site ledger --repo $unix --kind service --svc-app app.main:app }
         finally { Pop-Location }
-        if ($LASTEXITCODE -ne 0 -or -not (Test-RelayCurrent $relay (Join-Path $source 'app\static'))) { throw 'Relay deploy did not take effect.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Relay deploy failed.' }
+        # The new release takes a minute to boot; the proxy answers 502 until it does.
+        $deadline = (Get-Date).AddMinutes(3)
+        do {
+            Start-Sleep -Seconds 5
+            try { $current = Test-RelayCurrent $relay (Join-Path $source 'app\static') } catch { $current = $false }
+        } until ($current -or (Get-Date) -gt $deadline)
+        if (-not $current) { throw 'Relay deploy did not take effect.' }
         Write-Output '    deployed'
     }
 
