@@ -461,6 +461,10 @@ class Worker:
             draft={k:item[k] for k in ('from','to','subject','body','in_reply_to','references') if item.get(k)}
             if not all(isinstance(draft.get(k),str) and draft[k].strip() for k in ('from','to','subject','body')):
                 raise ValueError('Email draft needs from, to, subject and body')
+            # The phone's approval panel shows at most 5000 characters: never ask
+            # anyone to approve text they can't see in full.
+            if len(draft['body'])>3500 or len(draft['subject'])+len(draft['to'])>500:
+                raise ValueError('Email draft too long to review on the phone')
             log=item.get('receipt_log')
             if log is not None and not (isinstance(log,str) and log.endswith('.jsonl') and Path(log).is_absolute()):
                 raise ValueError('receipt_log must be an absolute .jsonl path')

@@ -59,6 +59,19 @@ def test_outbox_items_become_tasks_once_even_after_restart(tmp_path):
     again.store.close()
 
 
+def test_agent_tasks_register_before_their_events_and_long_drafts_are_refused(tmp_path):
+    w = worker(tmp_path)
+    drop(w, 'notice.json', {'kind': 'notice', 'title': 'Sweep', 'body': 'none'})
+    drop(w, 'long.json', email_item(tmp_path, body='x' * 3501))
+    w.relay.call = lambda path, data=None: w.relay.acks.append((path, data)) or ({} if path != '/api/agent/next' else None)
+    w.tick()
+    (identity, _, _), = w.store.tasks()
+    paths = [path for path, data in w.relay.acks if data and data.get('id') == identity]
+    assert paths[0] == '/api/agent/tasks' and paths.count('/api/agent/tasks') == 1 and '/api/events' in paths
+    assert (tmp_path / 'outbox' / 'rejected' / 'long.json').exists()
+    w.store.close()
+
+
 def test_email_sends_only_after_approval_with_exact_fields(tmp_path, monkeypatch):
     w = worker(tmp_path); sends = []
     monkeypatch.setattr(mailbox, 'send', lambda *a, **k: sends.append((a, k)) or '<sent@gmail.com>')

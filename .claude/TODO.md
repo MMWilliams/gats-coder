@@ -11,6 +11,10 @@ Repo: `C:\Users\reese\gats-coder` · Site: `C:\Users\reese\kyberos`
 - [ ] Obtain the user's verdict on `feature/ledger-remote-control`, then merge and remove its worktree with `wt.ps1 -Remove`. The deployed runtime is independent of that worktree.
 - [ ] Extend verified desktop targeting to additional custom controls and multiple monitors; current scope is the unlocked primary display and foreground window.
 - [ ] Add protected remote credential entry and browser authentication recovery across worker restarts. Existing task and action evidence survives independently.
+- [ ] Apartment takeover activation (2026-11-08, see HANDOFF): deploy relay with /api/agent/tasks, Gmail app password, TextFree sign-in, enable jobs.json; then verify one live run.
+- [ ] Event delivery is strictly in order: one packet that keeps failing (e.g. agent-task registration against an old relay) stalls every later phone update. Consider skipping and retrying per task.
+- [ ] Phone UI can't edit a draft before approving; add an edit field or "decline and reply myself" link.
+- [ ] Verification gaps from the 11-08 matrix: no wire-level SMTP test (send is patched), worker logs aren't scanned for the secret, Chinatown/Little Italy/2-bed/northern-Astoria filter cases untested, "Review & resume" on an uncertain email can resend after two approvals (by design, untested).
 
 ## v0.15.0 (2026-10-19): one-line install, launch like `claude`, sealed keys, new UI
 
