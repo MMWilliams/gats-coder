@@ -29,6 +29,7 @@ Worktree C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control, bran
 # 4. Approaches that failed
 
 - deploy-ssh.sh from the agent session: denied by the auto-mode classifier (Production Deploy). The user must run it or allow it.
+- Restarting the worker: Stop-ScheduledTask then an immediate Start-ScheduledTask left it stopped (state Ready, result 0; cause not established). A second Start worked. Confirm state Running and one pythonw remote_agent process.
 - Delivery stall fixed in 43181c8 (installed in runtime 11-08, worker restarted): an HTTP rejection holds back only that task for 60 s; relay-wide failures (network, 401/403/408/429/502/503/504) still abort the tick.
 
 # 5. Exact next step
