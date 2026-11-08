@@ -29,13 +29,14 @@ Worktree C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control, bran
 # 4. Approaches that failed
 
 - deploy-ssh.sh from the agent session: denied by the auto-mode classifier (Production Deploy). The user must run it or allow it.
-- Don't enable jobs.json before the relay deploy: the old relay 404s /api/agent/tasks, and the worker retries that packet forever, stalling ALL event delivery to the phone.
+- Delivery stall fixed in 43181c8 (installed in runtime 11-08, worker restarted): an HTTP rejection holds back only that task for 60 s; relay-wide failures (network, 401/403/408/429/502/503/504) still abort the tick.
 
 # 5. Exact next step
 
 1. Relay DEPLOYED 2026-11-08 by the user's first -Setup run (release 126; protocol.js has 'proposed'). That run then threw a 502 because the post-deploy check fired while the release booted; fixed in bd734ef (polls up to 3 min) and installed. User re-runs `ledger-remote -Setup` in their own PowerShell window: step 1 reports current, then the Gmail app password (hidden prompt), TextFree sign-in in the persistent profile, first visible run of jobs.json.pending then enable, pairing QR. Agent sessions can't run it: the prompts are interactive.
 2. Then verify: https://ledger.66-175-212-149.sslip.io/protocol.js contains 'proposed'; the phone shows the sweep notice with contact sheet, reply notices and drafts, and four TextFree tasks (fewer if an agent already replied by email).
 3. Attach mode (62a1214, user asked 11-08): `ledger browser --attach [URL]` drives a tab in the user's running Chrome via Playwright MCP extension mode. Needs the Playwright Extension (Chrome Web Store id mmlmfjhmonkocbjadbfplnigmagldckm), not installed yet. The `ledger` command loads ~/gats-coder (main checkout), so until merge run it from this worktree: `~/.ledger/venv/Scripts/python.exe -m ledger browser --attach mail.google.com`. Live takeover unverified (GAP). Phone (Ledger Remote) attach not built: it would need PLAYWRIGHT_MCP_EXTENSION_TOKEN to skip the at-PC approval; ask the user first.
+Delivery checks 11-08: tests/test_remote_delivery.py 19 passed (19 fail on the pre-fix code); gate with attach and delivery files 131 passed -W error.
 Attach checks 11-08: tests/test_browser_attach.py 7 passed -W error; real MCP 0.0.84 accepts the attach config (initialize + tools/list only); remote gate 105 passed; browser set 1827 passed, 5 failed: 4 pre-existing on HEAD (grammar_budget saved17 x2, work_integration x2) + test_browser_lab_directory actor_http flaky (WinError 10053, different param each run).
 -Setup checks run 11-08: parse 0 errors (installed copy identical); live-relay hash compare reports stale now and current against its own bytes; jobs block runs a job once, enables byte-identical, skips on rerun, and keeps pending on a failing job; profile skip works. The deploy branch and the Gmail prompt weren't exercised (production and interactive).
 

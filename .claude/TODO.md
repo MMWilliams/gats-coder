@@ -12,7 +12,6 @@ Repo: `C:\Users\reese\gats-coder` · Site: `C:\Users\reese\kyberos`
 - [ ] Extend verified desktop targeting to additional custom controls and multiple monitors; current scope is the unlocked primary display and foreground window.
 - [ ] Add protected remote credential entry and browser authentication recovery across worker restarts. Existing task and action evidence survives independently.
 - [ ] Apartment takeover activation (2026-11-08, see HANDOFF): one command, `ledger-remote -Setup` (in progress): deploy relay if stale, Gmail app password, TextFree sign-in, first job run, enable jobs.json, pairing QR. Then verify one live run.
-- [ ] Event delivery is strictly in order: one packet that keeps failing (e.g. agent-task registration against an old relay) stalls every later phone update. Consider skipping and retrying per task.
 - [ ] Phone UI can't edit a draft before approving; add an edit field or "decline and reply myself" link.
 - [ ] Verification gaps from the 11-08 matrix: no wire-level SMTP test (send is patched), worker logs aren't scanned for the secret, Chinatown/Little Italy/2-bed/northern-Astoria filter cases untested, "Review & resume" on an uncertain email can resend after two approvals (by design, untested).
 
