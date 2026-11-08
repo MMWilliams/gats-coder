@@ -1,92 +1,89 @@
 # 1. Goal
 
-Finish Ledger Remote: a polished mobile/desktop remote-control UI on the user's Linode, controlling the Windows desktop and browser through local uncensored Ollama models, with privacy, explicit input approvals, durable tasks and intelligent small-context handling. Done means the live authenticated UI can reach the real local agent, show a real screenshot, run a controlled approved task, pause/cancel/resume without losing work or repeating uncertain input, and all material security/acceptance checks pass. User explicitly authorized implementation and deployment; do not ask again. Merge to main/master still requires the user's verdict under their worktree rule.
+Finish Ledger Remote: polished Linode UI, private Windows browser/desktop control with local uncensored models, retained requests and bounded context. User authorized build, deployment, activation and controlled tests. Merge still requires the user's verdict.
 
-NOT DONE. UI/relay deployed; desktop agent deliberately NOT activated because review found worker-control blockers. This long session is ending under the user's handoff habit, not claiming complete.
+NOT DONE. Production UI, encrypted observation, browser model task and real desktop typing work. Required multi-step desktop acceptance (type exact random text, then ENTER once in an owned fixture) FAILS: the current model repeats typing rather than advancing. Duplicate proposals were denied. Do not call overall remote desktop capability verified. End this long session under the user's handoff habit; continue clean.
 
-Project main: C:/Users/reese/gats-coder (substantial pre-existing uncommitted work; leave intact).
-Task worktree: C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control
-Branch: feature/ledger-remote-control (purpose set). Baseline ff8fdb6 snapshots current main Ledger/browser/tests/docs into isolated checkout without modifying main. Implementation 7e85d01 committed. No merge or Git push.
+Main: C:/Users/reese/gats-coder (substantial pre-existing uncommitted work; leave intact).
+Worktree: C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control
+Branch: feature/ledger-remote-control (purpose set). Run ~/bin/wt.ps1 gats-coder; resume this feature. Four older flagged worktrees were already asked about, no verdict. Never bare worktree remove.
+
+UI https://ledger.66-175-212-149.sslip.io is deployed release125. LedgerRemoteAgent scheduled task is installed/running, limited interactive user, outbound HTTPS only. Runtime ~/.ledger/remote/runtime/ledger is independent of worktree; all63 Python files hash-matched final source. Source edits do not update runtime automatically.
+
+`ledger-remote` launcher is installed at C:/Users/reese/bin/ledger-remote.ps1. It opens a separate100x54 Windows Terminal with private QR + copy code. Opened for the user at handoff. `ledger-remote -Stop` stops worker. NEVER screenshot that terminal or print pairing material.
 
 # 2. Files changed
 
-- ledger/browser.py: optional small-model output cap/headroom, typed output-limit stop, retained pending task, context_status and explicit resume.
-- ledger/browser_budget.py: reserve room for observations to checkpoint earlier; fixed32768 context unchanged.
-- ledger/browser_chat.py: actor profile settings and pause/resume API.
-- tests/test_browser_small_context.py:18 regression checks including current installed41-tool browser menu.
-- docs/browser-small-context-verification.md: measured cause, matrix, commands and limits.
-- ledger/remote_protocol.py: AES-GCM envelopes with identity AAD; DPAPI config; encrypted SQLite job/outbox store; restart marks in-flight tasks paused.
-- ledger/remote_agent.py: outbound HTTPS relay worker, durable receipts, approvals, guarded BrowserChat, bounded screenshot desktop loop, encrypted writeahead action records. STILL HAS BLOCKERS BELOW.
-- ledger/remote_desktop.py: Windows screenshot/input adapter with observation IDs, foreground/focus/geometry/pixel validation and per-character focus checks. NOT live-input verified.
-- ledger/remote_pair.py: prints controller pairing code only in local user terminal.
-- remote/app/main.py: FastAPI opaque encrypted mailbox, independent role hashes, origin guards, durable leases/tombstones, bounds, static UI and security headers.
-- remote/app/static/{index.html,styles.css,app.js,protocol.js,favicon.svg}: polished charcoal/jade responsive UI, pairing, WebCrypto, encrypted tasks/events, approvals, screenshot/context panels, pause/resume/cancel, lock.
-- remote/requirements.txt: pinned server dependencies.
-- remote/provision.py: creates independent ledger service/config, DPAPI-seals local secrets; sends only role hashes/public config to Linode hostd via SSH stdin. Already run successfully; reuses existing secrets.
-- remote/register-agent.ps1: limited interactive-user scheduled task installer. NOT RUN.
-- tests/test_remote_agent.py:10 unit checks (encryption, durable receipt, ACK loss, approval cancel, stale desktop target).
-- tests/test_remote_relay.py:27 real ASGI/SQLite auth, role, lease, idempotency, expiry, size, security-header tests.
-- tests/test_remote_ui.mjs:3 Node/real Chromium tests against a mock encrypted relay, includes mobile UI and crypto.
-- docs/remote-control-verification.md: root matrix/current partial verification and activation blockers.
-- C:/Users/reese/.ledger/remote/config.dpapi: sealed local agent/controller tokens and encryption key; NEVER print decrypted config or pairing code to tool output.
-- C:/Users/reese/outputs/ledger-remote-test-deps: local test-only FastAPI/httpx dependencies; set PYTHONPATH to this for relay tests.
-- C:/Users/reese/outputs/ledger-remote-ui/: saved desktop-unpaired.png, mobile-unpaired.png and desktop-connected-fixture.png (last is simulated).
-- Main and worktree .claude/HANDOFF.md: this current task handoff.
+- ledger/browser.py: bounded small-model profile; host control/review; identical empty-read reminder3/pause6; labelled user-role host notices compatible with installed Qwen.
+- ledger/browser_chat.py: retained host pause/resume/review API.
+- ledger/remote_agent.py: durable claim before ACK; approval/cancellation/uncertainty boundaries; browser guarded calls; desktop task_finish-v1; exact bounded executed dialogue replay; narrow preapproval pixel-stale refresh.
+- ledger/remote_desktop.py: foreground primary-display adapter, target pixel/focus/PID/control/geometry guards, native caret masking, per-character focus checks; typed StaleDesktopObservation for same-size pixel mismatch only.
+- ledger/remote_protocol.py: encrypted receipt/outbox and interrupted cancellation handling.
+- ledger/remote_pair.py: interactive-only private QR; ANSI half blocks and fallback; refuses redirected output before reading secrets.
+- pyproject.toml: remote extras Pillow>=12.2, cryptography>=45, qrcode>=8.2,<9 (installed12.2/45.0.3/8.2).
+- remote/app/static/app.js,index.html,protocol.js,styles.css: responsive charcoal/jade UI, actual context telemetry, model-report labels, encrypted JPEG, review state including explicit false.
+- remote/README.md and docs/remote-control-verification.md: operation, limits, exact tests and preserved failed acceptance.
+- remote/launch.ps1: installed private pairing launcher.
+- remote/verify_live.py: actual encrypted observe or --browser random-heading loopback acceptance; approves only exact owned navigation, no private artifacts.
+- remote/verify_desktop_live.py: strict actual model/relay/native fixture verifier; exact text plus1 Enter; denies duplicate/unrelated input; cancels test before closing fixture.
+- tools/remote_desktop_fixture.py: owned Tk/Win32 EDIT test window, actual field/Enter counters; never outside-window keys.
+- tests/test_browser_host_control.py, test_browser_repeated_read.py: host control, review, bounded repetition, pin/budget preservation.
+- tests/test_remote_agent.py, test_remote_integration.py, test_remote_desktop.py, test_remote_desktop_context.py, test_remote_desktop_terminal.py, test_remote_desktop_stale.py, test_remote_pair.py, test_remote_ui.mjs: meaningful native/HTTP/UI/context/QR regressions.
+- .claude/TODO.md: merge verdict and longer-term controls/credential recovery backlog.
+- Main/worktree .claude/HANDOFF.md: this current task, replacing stale inactive-worker handoff.
 
 # 3. Decisions and why
 
-- User requested Linode explicitly, so used existing teqri-cloud deployment workflow rather than Sites hosting. Read Sites + verify-engineering skills; local preview reference. Sites design and verification guidance applied.
-- Existing Claude RC is C:/Users/reese/rc-launcher, host rc.66-175-212-149.sslip.io. DO NOT print DAILY.md: contains a live bearer bookmark token. Do not modify existing rc service.
-- New production URL: https://ledger.66-175-212-149.sslip.io . Linode66.175.212.149. Release122 at /srv/teqri/sites/ledger/releases/20261107232717. All four delivered HTML/JS/CSS asset hashes match final worktree. Root/assets/health200, anonymous/api/status401, authenticated status reports agent_online:false,last_seen:null,queued:0. CSP present.
-- SSH available: C:/Windows/System32/OpenSSH/ssh.exe -i C:/Users/reese/teqri-cloud/.local/ssh/teqri_cloud -o BatchMode=yes root@66.175.212.149 . Never print key.
-- Deploy from C:/Users/reese/teqri-cloud using Git Bash scripts/deploy-ssh.sh --site ledger --repo /c/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control/remote --kind service --svc-app app.main:app .
-- Persistent server DB /srv/teqri/sites/ledger/data/remote.sqlite3; inside service writable directory. env: LEDGER_REMOTE_DB, LEDGER_PUBLIC_ORIGIN, LEDGER_CONTROL_TOKEN_SHA256, LEDGER_AGENT_TOKEN_SHA256. hostd PUT /sites/ledger/env replaces full env, so merge first (provision.py does).
-- No inbound Windows port. Commands/events AES-GCM; identity AAD is command id for commands, event_id for events; independent bearer tokens by role. Relay only sees ciphertext/metadata. Browser key stays sessionStorage; fragment stripped; lock clears. Self-hosted JS delivery remains a trust boundary (not protection from a compromised server that rewrites JS).
-- Agent receipt dispatch claim is durable BEFORE relay ACK; lost ACK response cannot strand a command the server already marked acknowledged. External GUI actions cannot be exactly-once; writeahead uncertain action markers must be preserved and surfaced.
-- Actual41-tool JSON menu initial estimate33102 >32768 including reserves; old tests used28 tools. Small profile: thinking=False, output_tokens=2048, context_headroom=2048, json_tools=True. All declarations retained, context not silently enlarged.
-- BrowserChat args actor_thinking=False, actor_json_tools=True, actor_output_tokens=2048, actor_context_headroom=2048, completion_protocol='task_finish-v1', pause_on_output_limit=True. context_status and resume preserve pending prompt/history/budgets/pins. Exhausted recovery/provider rejection is not magically reset; durable remote store separately preserves the task.
-- Native first-menu admission already worked, so native TextFree failure not causally explained by41-toolJSON issue. Large screenshots remain conservatively charged; desktop adapter bounds actual JPEG to ~20KB and actual image dimensions.
-- Remote UI honest offline until agent starts. Do not activate/register worker merely because tests below pass; blockers remain.
-- Worktree inventory already asked user about4 old flagged worktrees earlier in thread; no verdict, no cleanup. ledger-control directory is unrelated old game watchdogs.
-- Separate prior TextFree QR helper may still run: C:/Users/reese/outputs/ledger_textfree_qr_terminal.py in visible terminal. Don't kill it or unrelated existing Ledger terminal. No real messages sent in this session.
+- Skills already read: verify-engineering; Sites design guidance (user Linode preference overrides Sites hosting); computer-use guidance. Own application fixtures exercise actual adapter code; native CUA pipe was unavailable earlier.
+- Config ~/.ledger/remote/config.dpapi contains sealed tokens/key. NEVER print decrypted config/code. data_dir is ~/.ledger/remote/data. Inspect live SQLite with mode=ro; constructing Store changes in-flight states.
+- AES-GCM command/event identity AAD, independent controller/agent bearer roles (server hashes), browser sessionStorage keys cleared by Lock, fragment immediately scrubbed. Self-hosted JS remains trusted: no protection claimed against malicious replacement. Local job/outbox encrypted, metadata visible; ordinary browser notebooks/exports not covered by that encryption.
+- Server: C:/Users/reese/teqri-cloud, Git Bash scripts/deploy-ssh.sh --site ledger --repo /c/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control/remote --kind service --svc-app app.main:app. Release125 /srv/teqri/sites/ledger/releases/20261108000051; DB /srv/teqri/sites/ledger/data/remote.sqlite3. All5 assets hash-match; HTTPS health200, anonymous status401, agent online.
+- SSH C:/Windows/System32/OpenSSH/ssh.exe -i C:/Users/reese/teqri-cloud/.local/ssh/teqri_cloud -o BatchMode=yes root@66.175.212.149. Never print key. hostd env PUT replaces map; provision.py merges existing values.
+- Existing C:/Users/reese/rc-launcher untouched. Do NOT print DAILY.md (live bearer bookmark). Existing Ledger terminal / prior TextFree QR helper C:/Users/reese/outputs/ledger_textfree_qr_terminal.py are separate; do not kill them. No real messages to reps sent.
+- Local qwen3.5-9b-uncensored:latest, thinking=False, JSON tools, fixed32768 context, output2048, recovery/observation reserves2048. Current41-tool browser startup previously estimated33102 with output8192; explicit small profile fixes admission without deleting schemas/enlarging cap. Native first-menu admission already worked, so not every previous TextFree stop is explained by this.
+- Browser resume preserves task/provider budgets/pins. Desktop replaces screenshot context with explicit new_context_epoch, retaining calibration. It keeps original request once, latest screenshot only, last6 ACTUAL executed assistant/tool pairs stored in encrypted receipts; metadata strips duplicate replay fields. Older receipts use task_history. Legacy receipts do not become invented assistant calls.
+- Desktop uses registered task_finish-v1; no legacy answer branch. All terminal statuses remain PAUSED model reports, not verified completion. Actual input receipts and model reports are separate.
+- ONLY typed pixel-stale from validate BEFORE approval/writeahead may reobserve twice; third pauses stale_observation. Feedback explicitly says prior proposal NOT dispatched/no approval. Focus/size/geometry/expiry failures do not retry. Exceptions inside act AFTER writeahead remain uncertain with pending marker, never auto-replayed.
+- Explicit uncertain review preserves unknown prior outcome. Cancelled uncertain tasks cannot resume. Cancellation waits for in-flight inference/native call but prevents subsequent input/completion.
+- Restart race: Stop-ScheduledTask may say Ready before old process releases singleton. Wait until no pythonw.exe command line contains ledger.remote_agent, copy changed modules, start task, check Running after2s and start again if needed. Never interrupt active user tasks; inspect safe metadata first.
 
 # 4. Approaches that failed and why
 
-- Ordinary Ledger CLI TextFree login repeatedly hit context limit; desktop UI helper native pipe is unavailable. Browser API direct QR helper was used, not autonomous model success.
-- Initial worker emitted unsolicited status with unknown random command id; relay rejected404 and outbox blocked polling. Fixed by emitting status only on accepted command.
-- Initial worker persisted then ACKed then dispatched only fresh receipts; lost ACK stranded work. Fixed dispatch/claim BEFORE ACK and regression.
-- Initial worker incorrectly promoted blocked/incomplete/free-text finals to completed. Browser blocked/incomplete stays paused; desktop model final stays paused for review.
-- Initial HWND-only target binding missed same-window layout/focus changes. Added strict focus+geometry+pixels and per-character focus checks. Whole-screen fingerprint may reject caret/clock/animation; usability not verified, don't simply remove protection.
-- Initial UI was deployed before final app.js fixes. Redeployed release122; all assets now hash-match.
-- Pending blocker: BrowserAgent._run_request catches Exception from browser.call. Current Cancelled(Exception), approval denied RuntimeError and timeout RuntimeError get swallowed into TOOL ERROR, permitting model continuation or task_finish after cancellation. Need explicit host-control propagation outside ordinary tool errors, and check cancellation after model returns/before completion.
-- Pending blocker: GuardedBrowser writeahead exists but a mutating tool failure can still be turned into an ordinary tool error, permitting later input to overwrite unknown outcome marker. Stop and preserve uncertainty.
-- Browser resume branch now uses context_status.can_resume; otherwise explicit restart includes recent saved receipts/uncertain marker. Needs integration tests.
-- No real worker-to-relay integration, live native input, or live local-model remote task acceptance has passed. Unit/mock results are not those checks.
+- Browser3fd579ec visited/read correct heading then looped98 empty work_read calls to100 allowance (~24k/32k, not context exhaustion). Added short-task guidance and bounded repeated-read guard; task/evidence retained.
+- Browser94a3286c got OllamaHTTP500 because Jinja rejects midstream system messages. Both host notices now labelled user-role JSON. Actual model synthetic notice checks passed. Final production browser b06221e7-de83-4992-95f4-8d0e0957b7d0 PASSED actual fixture GET, exact random heading report and decoded screenshot.
+- Desktop6469d2b2 fabricated completion with no tools;04f17b60 returned a plan with no tools despite prose changes. Legacy answer branch was the interface defect. task_finish-v1 removes it; don't keep adding prose blindly.
+- Desktop1785987e actually typed exact text, then requested duplicate typing, denied; Enter0. Exact dialogue replay was added.
+- Desktop0b2f9074 typed correctly and advanced but preapproval target pixels changed, no second approval. Possible post-input painting race, not conclusively proven. Typed bounded read-only refresh added while preserving pixel guard.
+- FINAL693c137e-c1f1-4575-8689-7eb4e87e09ff still requested duplicate typing after exact first input; denied, Enter0, lower field empty. Full acceptance FAILED. Test cancelled, fixture closed, evidence retained. No further retries.
+- One preflight could not retain fixture focus; no task/input submitted. Harness retries only own-window focus up to3 times while retaining exact foreground/PID checks.
+- Whole-primary-display screenshot is bounded512x288. Tiny text readability may be a remaining grounding issue; this is a hypothesis, not established cause. Do not weaken assertions or guards to get a pass.
 
 # 5. Exact next step
 
-1. Run wt.ps1 gats-coder, enter the existing ledger-remote-control worktree, read docs/remote-control-verification.md and relevant code. Fix host cancellation/pause propagation first. Add tests that BrowserAgent cannot swallow cancellation/approval denial/timeout, cannot report completed after cancel, and stops on uncertain mutation. A dedicated host signal outside Exception (with BrowserChat propagation handled) is one option; don't weaken normal tool-error recovery.
-2. Add encrypted writeahead crash-boundary tests and real Worker<->ASGI relay integration for ACK response loss, event retries, duplicate IDs, cancel/approval, paused resume and restart uncertainty. Preserve original task/receipts.
-3. Exercise native Windows adapter on a controlled test fixture (e.g. a new Notepad/test app with harmless text); verify focus changes, observation expiry, geometry changes and typed-input interruption. Current strict whole-screen fingerprint likely needs target-scoped observations; keep equivalent stale-control guarantees. User authorized implementation/testing, but avoid typing into arbitrary existing apps.
-4. Complete worker status/context event mapping, browser screenshot delivery, honest completion state and any remaining task-state gaps revealed by real tests. Package dependencies as appropriate; current prototype relies on miniconda3 cryptography/Pillow.
-5. After gates pass, copy final Ledger runtime into ~/.ledger/remote/runtime (no worktree-dependent scheduled-task path), register remote/register-agent.ps1, verify real encrypted observe roundtrip and approved harmless local-model task from actual remote UI. Keep secrets in DPAPI and provide pairing through local terminal; do not print them to chat/tool logs. Worker was NOT installed/started before handoff.
-6. Deploy any changed server/UI via existing script; verify HTTPS/auth/assets again. Give user URL and local pairing instructions; declare remaining limits honestly. Do not merge until user verdict. Then safe wt.ps1 -Remove and git branch -d only after merge, per user rules.
+Read handoff, run wt.ps1 gats-coder, resume feature/ledger-remote-control. Do not recreate/deploy everything or rerun failing model task without a concrete hypothesis.
+
+Diagnose the actual two-step continuation: inspect the encrypted owned-fixture693c137e model_decision/tool_result receipts, keeping config only in memory. Capture a synthetic OWNED-fixture prepared LocalOllama request with image bytes omitted (hash/dimensions only), exact nonsecret tool history and schema. Compare rendered history/current observation to original task. Determine whether repetition is transport/grounding or current model behavior. Evaluate one evidence-backed fix (e.g. usable foreground observation or supported reasoning profile) without losing task/receipts, increasing cap, or relaxing input approval/guards. Never approve duplicate input or call partial typing full success.
+
+Run affected regressions; copy changed modules to installed runtime and restart only after old process exits. Then run python -B remote/verify_desktop_live.py ONCE: exact fresh marker in upper field, lower empty, exactly1 Enter, one approved type and one approved Enter. Paused terminal report is expected. If it passes, update docs, delete handoffs, commit and deliver for verdict. No merge without verdict. Private QR terminal is already open; do not screenshot or print it.
 
 # 6. Test command and current result
 
-Working directory for all checks:
-C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control
+Workdir C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control
+Python C:/Users/reese/miniconda3/python.exe. For HTTP integration set PYTHONPATH=C:/Users/reese/outputs/ledger-remote-test-deps.
 
-PowerShell:
-$env:PYTHONPATH = 'C:/Users/reese/outputs/ledger-remote-test-deps'
-& C:/Users/reese/miniconda3/python.exe -B -m pytest tests/test_remote_agent.py tests/test_remote_relay.py tests/test_browser_small_context.py -q --tb=short -W error
-node --test tests/test_remote_ui.mjs
+Required live acceptance: python -B remote/verify_desktop_live.py -> FAILED final693c137e: actual correct typing, duplicate denied, Enter0. This is unfinished.
+python -B remote/verify_live.py --browser -> PASS finalb06221e7 real local model/deployed relay/owned page. Observe + independent production pairedUI observe PASS: exact encrypted JPEG512x288 displayed, zero page errors, no private artifacts.
 
-Current evidence:
-- Final remote agent + relay:37 passed in2.50s, no warnings/skips, after final root source edits.
-- Final focused small-context:18 passed. Main context247 and supplemental350 passed (overlap; do not add counts as unique tests). Full commands in docs/browser-small-context-verification.md.
-- Final UI3 passed, real Chromium against mock encrypted relay. No test console errors or mobile overflow.
-- git diff --check passed before commit.
-- Live release122 HTTPS/auth/asset hashes passed; local agent offline.
-These commands prove their scoped contracts only. DONE also requires the new host-cancel/crash integration gates and live desktop/remote acceptance described above; those are currently NOT RUN/NOT IMPLEMENTED. Overall task remains PARTIALLY VERIFIED and unfinished.
+Final software gate:
+python -B -m pytest tests/test_remote_agent.py tests/test_remote_integration.py tests/test_remote_relay.py tests/test_remote_desktop_context.py tests/test_remote_desktop_terminal.py tests/test_remote_desktop_stale.py tests/test_browser_json_replay.py -q --tb=short -W error
+Result96 passed22.67s, no skips/warnings.
 
+python -B -m pytest tests/test_remote_desktop.py -q --tb=short -W error ->8 passed9.78s (7 real native fixture checks+1 display-size unit).
+python -B -m pytest tests/test_remote_pair.py -q --tb=short -W error ->8 passed, independent synthetic QR decode/console restore.
+node --test tests/test_remote_ui.mjs ->5 passed31.8s, real Chromium/HTTP ASGI/SQLite encrypted roundtrip.
+
+Browser gate:
+python -B -m pytest tests/test_browser_repeated_read.py tests/test_browser_host_control.py tests/test_browser_small_context.py tests/test_browser_context.py tests/test_browser_pinned_source_contract.py tests/test_browser_source_controller.py tests/test_browser_terminal_protocol.py tests/test_browser_json_replay.py tests/test_browser_work_references.py -q --tb=short -W error
+Result288 passed19.66s. Counts overlap; don't sum as unique coverage. Historical247/350 scopes documented separately. git diff --check passes.
+
+Conclusion: FAILED verification for reliable multi-step desktop acceptance. Scoped transport/browser/native-input/software checks above passed. Leave deployment active for user's testing; preserve evidence and branch, no merge.

@@ -56,5 +56,37 @@ export async function unseal(key, id, envelope) {
 }
 
 export function stateLabel(state) {
-  return ({queued: 'Queued', running: 'Working', awaiting_approval: 'Needs approval', paused: 'Paused', completed: 'Finished', failed: 'Needs attention', cancelled: 'Cancelled'})[state] || 'Waiting';
+  return ({queued: 'Queued', running: 'Working', awaiting_approval: 'Needs approval', paused: 'Paused', completed: 'Finished · review result', failed: 'Needs attention', cancelled: 'Cancelled'})[state] || 'Waiting';
+}
+
+const count = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+
+export function contextView(event) {
+  const assessment = event.provider?.assessment || event.assessment || {};
+  const telemetry = assessment.telemetry || event.telemetry || {};
+  const usage = event.provider?.provider_usage || {};
+  const estimated = count(telemetry.next_prompt_estimate);
+  const flat = count(event.used);
+  const measured = count(usage.prompt_tokens);
+  const used = estimated ?? flat ?? measured;
+  const limit = count(telemetry.context_limit) ?? count(event.limit) ?? count(usage.context_limit);
+  const reserves = ['uncertainty_tokens', 'output_reserve', 'recovery_reserve', 'observation_reserve'].map(name => count(telemetry[name]));
+  const reserved = reserves.some(value => value !== null) ? reserves.reduce((sum, value) => sum + (value ?? 0), 0) : null;
+  const isEstimate = estimated !== null || flat !== null;
+  const total = used === null ? null : used + (reserved ?? 0);
+  return {used, limit: limit > 0 ? limit : null, reserved, total, isEstimate,
+    percent: used !== null && limit > 0 ? Math.round(total / limit * 100) : null,
+    checkpoints: count(event.checkpoints), state: event.state || assessment.state || 'unknown',
+    reason: typeof event.reason === 'string' ? event.reason : telemetry.reason || null};
+}
+
+export function pauseExplanation(reason, requiresReview = false) {
+  if (requiresReview || reason === 'uncertain_action') return 'An earlier action may have run. Review the current desktop before resuming; Ledger will ask before continuing.';
+  return ({context_budget: 'Context capacity reached. Your task and saved state are retained.',
+    output_limit: 'The model reached its output limit. Your task is retained for resume.',
+    readback_unavailable: 'Saved source readback is required before the task can continue.',
+    transcript_size: 'The conversation needs a checkpoint before continuing.',
+    tool_limit: 'The action allowance was reached. Review the current result before resuming.',
+    approval_denied: 'The action was declined. Review the task before choosing to resume.',
+    approval_timeout: 'Approval expired. Your task is retained; a new action needs a new approval.'})[reason] || 'This task is paused. Review the current result and any messages before resuming.';
 }

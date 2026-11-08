@@ -66,6 +66,7 @@
           </div>
 
           <div class="composer-area">
+            <div class="task-notice" id="task-notice" role="status" hidden><svg class="icon"><use href="#i-shield"/></svg><div><strong id="task-notice-title">Review before continuing</strong><p id="task-notice-text"></p></div></div>
             <div class="active-task-bar" id="active-task-bar" hidden><span class="working-dot"></span><span id="active-task-label">Working on your task</span><button id="resume-button" class="text-button" hidden>Resume</button><button id="cancel-button" class="text-button">Stop task</button></div>
             <form id="task-form" class="composer">
               <label class="sr-only" for="task-input">Tell Ledger what you would like to do</label>
@@ -85,7 +86,7 @@
 
           <section class="approval-section" id="approval-section" hidden aria-label="Actions awaiting your approval"><div class="panel-heading"><h2>Your approval</h2><span class="approval-count" id="approval-count">1</span></div><div id="approvals"></div></section>
 
-          <section class="intelligence-card"><div class="panel-heading"><h2>On your machine</h2><svg class="icon muted"><use href="#i-spark"/></svg></div><div class="model-row"><span class="model-avatar">L</span><div><strong id="model-name">Local intelligence</strong><span id="model-detail">Your model appears when connected</span></div></div><div class="context-heading"><span>Working context</span><strong id="context-label">—</strong></div><progress id="context-progress" max="100" value="0" aria-label="Model context usage"></progress><div class="context-footer"><span id="checkpoint-label">No task running</span><span class="context-tooltip" title="When a task pauses, its saved state remains available to resume.">State preserved</span></div></section>
+          <section class="intelligence-card"><div class="panel-heading"><h2>On your machine</h2><svg class="icon muted"><use href="#i-spark"/></svg></div><div class="model-row"><span class="model-avatar">L</span><div><strong id="model-name">Local intelligence</strong><span id="model-detail">Your model appears when connected</span></div></div><div class="context-heading"><span>Context budget</span><strong id="context-label">—</strong></div><progress id="context-progress" max="100" value="0" aria-label="Model context budget"></progress><p class="context-detail" id="context-detail">Waiting for model telemetry</p><div class="context-footer"><span id="checkpoint-label">No task running</span><span class="context-tooltip" title="When a task pauses, its saved state remains available to resume.">State preserved</span></div><p class="context-reason" id="context-reason" hidden></p></section>
 
           <section class="activity-section"><div class="panel-heading"><h2>Activity</h2><span class="activity-live" id="activity-live">SESSION</span></div><ol class="activity-list" id="activity-list"><li class="activity-empty">A clear record of what happens,<br>as it happens.</li></ol></section>
           <div class="inspector-bottom"><svg class="icon"><use href="#i-shield"/></svg><p>The relay carries encrypted data.<br>Inference and actions run on your desktop.</p></div>

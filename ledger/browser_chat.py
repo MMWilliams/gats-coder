@@ -13,7 +13,7 @@ import re
 from urllib.parse import urlsplit
 
 from . import tui
-from .browser import Browser, BrowserAgent, LocalOllama, prompt_logins
+from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins
 from .browser_credentials import canonical_origin
 from .browser_terminal import validate_completion_protocol
 
@@ -58,7 +58,8 @@ class BrowserChat:
                  prompt_credentials=prompt_logins, headless=False, output=None,
                  max_tools=1000, context_chars=120000, actor_thinking=None,
                  router_model_factory=None, actor_json_tools=False, completion_protocol='legacy',
-                 actor_output_tokens=None, actor_context_headroom=None, pause_on_output_limit=False):
+                 actor_output_tokens=None, actor_context_headroom=None, pause_on_output_limit=False,
+                 host_control=None):
         completion_protocol=validate_completion_protocol(completion_protocol)
         if type(max_tools) is not int or not 1 <= max_tools <= 1000:
             raise ValueError('max_tools must be an integer from 1 to 1000')
@@ -68,6 +69,9 @@ class BrowserChat:
             raise ValueError('actor_json_tools must be true or false')
         if type(pause_on_output_limit) is not bool:
             raise ValueError('pause_on_output_limit must be true or false')
+        if host_control is not None and not callable(host_control):
+            raise ValueError('host_control must be callable or None')
+        self.host_control=host_control
         if actor_output_tokens is not None and (type(actor_output_tokens) is not int or not 1 <= actor_output_tokens <= 8192):
             raise ValueError('actor_output_tokens must be an integer from 1 to 8192')
         if actor_context_headroom is not None and (type(actor_context_headroom) is not int or not 0 <= actor_context_headroom <= 8192):
@@ -109,11 +113,16 @@ class BrowserChat:
         for mask in self._masks:text=mask(text)
         return text
 
+    def _check_host_control(self):
+        if self.host_control is not None:self.host_control()
+
     def route(self, text):
+        self._check_host_control()
         self._routed_text=None;self.needs_login=False
         try:
             if self._router is None:
                 router=self.router_model_factory(thinking=False);router.preflight();self._router=router
+            self._check_host_control()
             state={'request':self.redact(text), 'browser_active':self.active,
                    'last_intent':self.last_route, 'previous_browser_request':self.redact(self.lastrequest)[-2000:],
                    'awaiting_login_site':self._pending_login}
@@ -123,6 +132,7 @@ class BrowserChat:
                 'format':ROUTE_SCHEMA, 'stream':False, 'think':False, 'keep_alive':'5m',
                 'truncate':False, 'shift':False,
                 'options':{**self._router.generation_options(),'num_predict':512}})
+            self._check_host_control()
         except Exception as exc:
             self._router=None
             raise BrowserRoutingUnavailable('Local browser routing is unavailable; start the installed local Ollama model') from exc
@@ -191,6 +201,7 @@ class BrowserChat:
                 except Exception as exc:raise RuntimeError(self.redact(str(exc))) from None
 
     def _start(self, logins=None):
+        self._check_host_control()
         options={'thinking':self.actor_thinking}
         if self.actor_output_tokens is not None:options['output_tokens']=self.actor_output_tokens
         if self.actor_context_headroom is not None:options['context_headroom']=self.actor_context_headroom
@@ -198,7 +209,9 @@ class BrowserChat:
         terminal=({'completion_protocol':self.completion_protocol} if self.completion_protocol!='legacy' else {})
         if terminal:model.completion_protocol=self.completion_protocol
         if self.pause_on_output_limit:terminal['pause_on_output_limit']=True
+        if self.host_control is not None:terminal['host_control']=self.host_control
         model.preflight()
+        self._check_host_control()
         browser=self.browser_factory(self.output,headless=self.headless,**({'logins':logins} if logins is not None else {}))
         self._model=model;self._browser=browser
         self._agent=BrowserAgent(model,browser,max_tools=self.max_tools,context_chars=self.context_chars,**terminal)
@@ -208,8 +221,13 @@ class BrowserChat:
         return (self._agent.context_status if self._agent is not None
                 else {'state':'idle','reason':None,'can_resume':False,'provider':None})
 
+    def acknowledge_host_review(self, review_id):
+        if self._agent is None:
+            raise ValueError('No uncertain paused browser task is available for host review')
+        return self._agent.acknowledge_host_review(review_id)
+
     def resume(self, progress=None):
-        if self._agent is None or not self._agent.paused:
+        if self._agent is None or not self._agent.context_status['can_resume']:
             raise ValueError('No paused browser request is available to resume')
         try:
             return self.redact(self._agent.resume(progress))
@@ -217,6 +235,7 @@ class BrowserChat:
             raise RuntimeError(self.redact(str(exc))) from None
 
     def ask(self, text, progress=None):
+        self._check_host_control()
         if self._routed_text!=text:
             intent,_=self.route(text)
             if intent!='browser':raise ValueError('This request was not routed to the browser')
@@ -237,6 +256,7 @@ class BrowserChat:
                         +json.dumps(observed_url,ensure_ascii=False)
                         +'\nThe browser context is fresh. Navigate to this observed URL and inspect current controls.')
                 self._reset_browser()
+                self._check_host_control()
                 with tui.paused():bundle=self.prompt_credentials([origin])
                 try:
                     self._masks.append(bundle.redactor())
@@ -247,6 +267,10 @@ class BrowserChat:
             self.lastrequest=self.redact(text)
             answer=self._agent.ask(self.redact(request),progress=progress)
             return self.redact(answer)
+        except HostControlSignal:
+            # Trusted pause/cancel is not a browser fault. Keep the actor's
+            # pending task, exact transcript, browser and credential context.
+            raise
         except BaseException as exc:
             message=self.redact(str(exc)) if not isinstance(exc,EOFError) else 'Credential entry cancelled; no login performed.'
             try:self.clear()

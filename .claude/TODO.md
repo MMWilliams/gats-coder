@@ -6,6 +6,12 @@ Repo: `C:\Users\reese\gats-coder` · Site: `C:\Users\reese\kyberos`
 
 ---
 
+## Ledger Remote (2026-11-07)
+
+- [ ] Obtain the user's verdict on `feature/ledger-remote-control`, then merge and remove its worktree with `wt.ps1 -Remove`. The deployed runtime is independent of that worktree.
+- [ ] Extend verified desktop targeting to additional custom controls and multiple monitors; current scope is the unlocked primary display and foreground window.
+- [ ] Add protected remote credential entry and browser authentication recovery across worker restarts. Existing task and action evidence survives independently.
+
 ## v0.15.0 (2026-10-19): one-line install, launch like `claude`, sealed keys, new UI
 
 - [x] Installers: `curl -fsSL https://kyberos.ai/ledger/install.sh | sh`,

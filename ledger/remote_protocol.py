@@ -50,6 +50,7 @@ class Store:
         ''')
         with self.db:
             self.db.execute("UPDATE jobs SET state='paused' WHERE state IN ('running','awaiting_approval','queued')")
+            self.db.execute("UPDATE jobs SET state='cancelled' WHERE state='cancelling'")
 
     def accept(self, identity, command):
         payload = json.dumps(seal(self.key, identity, command))

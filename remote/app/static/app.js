@@ -1,4 +1,4 @@
-import {parsePairCode, importPairKey, seal, unseal, stateLabel} from './protocol.js';
+import {parsePairCode, importPairKey, seal, unseal, stateLabel, contextView, pauseExplanation} from './protocol.js';
 
 const fragment = new URLSearchParams(location.hash.slice(1)).get('pair');
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -98,7 +98,7 @@ function addMessage(text, role = 'assistant', taskId = null, claim = false) {
   if (taskId) row.dataset.taskId = taskId;
   const avatar = document.createElement('span'); avatar.className = 'message-avatar'; avatar.textContent = role === 'user' ? 'Y' : 'L'; avatar.setAttribute('aria-hidden', 'true');
   const body = document.createElement('div'); body.className = 'message-body';
-  const meta = document.createElement('div'); meta.className = 'message-meta'; meta.append(document.createTextNode(role === 'user' ? 'You' : role === 'error' ? 'Ledger · attention needed' : 'Ledger'));
+  const meta = document.createElement('div'); meta.className = 'message-meta'; meta.append(document.createTextNode(({user: 'You', error: 'Ledger · attention needed', system: 'Ledger · status', tool: 'Ledger · tool output'})[role] || 'Ledger'));
   const time = document.createElement('time'); time.textContent = timeLabel(new Date()); meta.append(time);
   const content = document.createElement('p'); content.className = 'message-text'; content.textContent = text;
   body.append(meta, content);
@@ -121,18 +121,44 @@ function renderTasks() {
   }
   const active = tasks.get(selectedTask);
   $('active-task-bar').hidden = !active;
+  $('task-notice').hidden = !active || !active.requires_review && !['paused', 'failed', 'completed'].includes(active.state);
   if (active) {
     $('active-task-label').textContent = `${stateLabel(active.state)} · ${active.text || 'Your task'}`;
     $('resume-button').hidden = !['paused', 'failed'].includes(active.state);
+    $('resume-button').textContent = active.requires_review ? 'Review & resume' : 'Resume';
     $('cancel-button').hidden = ['completed', 'failed', 'cancelled'].includes(active.state);
+    $('task-notice-title').textContent = active.requires_review ? 'Earlier action outcome is uncertain' : active.state === 'completed' ? 'Review the reported result' : 'Your task is retained';
+    $('task-notice-text').textContent = active.requires_review && active.state === 'cancelled'
+      ? 'The task is stopped, but an earlier action may have run. Inspect the desktop to determine its outcome.'
+      : active.requires_review ? (active.attention || pauseExplanation(active.reason, true))
+      : active.state === 'completed' ? 'Ledger reported that it finished. Inspect the observed result before relying on completion.'
+      : (active.attention || pauseExplanation(active.reason));
   }
 }
 
 function selectTask(id) {
   selectedTask = id; renderTasks();
+  if (tasks.get(id)?.context) renderContext(tasks.get(id).context);
   const related = [...$('messages').children].filter(message => message.dataset.taskId === id);
   related.at(-1)?.scrollIntoView({behavior: 'smooth', block: 'nearest'});
   $('sidebar').classList.remove('mobile-open'); $('menu-button').setAttribute('aria-expanded', 'false');
+}
+
+function renderContext(view) {
+  const format = value => value.toLocaleString(undefined, {maximumFractionDigits: 0});
+  $('context-label').textContent = view.percent === null ? '—' : `${view.percent}%${view.isEstimate ? ' est.' : ''}`;
+  $('context-progress').value = Math.min(100, Math.max(0, view.percent ?? 0));
+  if (view.used !== null && view.limit !== null) {
+    const detail = `${format(view.used)} prompt${view.reserved === null ? '' : ` + ${format(view.reserved)} reserved`} / ${format(view.limit)}`;
+    $('context-detail').textContent = detail;
+    $('context-progress').setAttribute('aria-valuetext', `${view.isEstimate ? 'Estimated budget' : 'Measured prompt'}: ${detail} tokens`);
+  } else {
+    $('context-detail').textContent = 'Token estimate unavailable';
+    $('context-progress').removeAttribute('aria-valuetext');
+  }
+  $('checkpoint-label').textContent = view.checkpoints === null ? 'Checkpoint count unavailable' : `${view.checkpoints} checkpoint${view.checkpoints === 1 ? '' : 's'} saved`;
+  $('context-reason').hidden = !['paused', 'insufficient', 'recovery'].includes(view.state);
+  if (!$('context-reason').hidden) $('context-reason').textContent = view.state === 'recovery' ? 'Checkpoint headroom reached. Ledger is preserving the task before continuing.' : pauseExplanation(view.reason);
 }
 
 function redactArguments(value) {
@@ -169,38 +195,57 @@ function handleEvent(event, commandId) {
       $('model-name').textContent = validText(event.model, 'Local intelligence');
       $('model-detail').textContent = 'Inference stays on your computer';
       break;
-    case 'message':
-      addMessage(validText(event.text), event.role === 'user' ? 'user' : 'assistant', taskId, event.model_claim === true); break;
-    case 'error':
-      addMessage(validText(event.text, 'The desktop reported an error.'), 'error', taskId); addActivity('Task needs attention'); break;
+    case 'message': {
+      const role = ['user', 'tool', 'system'].includes(event.role) ? event.role : 'assistant';
+      addMessage(validText(event.text), role, taskId, event.model_claim === true || role === 'assistant' && event.model_claim !== false);
+      if (event.requires_review && tasks.has(taskId)) {
+        tasks.set(taskId, {...tasks.get(taskId), attention: validText(event.text), reason: validText(event.reason), requires_review: true}); renderTasks();
+      }
+      break;
+    }
+    case 'error': {
+      const text = validText(event.text, 'The desktop reported an error.');
+      addMessage(text, 'error', taskId); addActivity('Task needs attention');
+      if (tasks.has(taskId)) {
+        const previous = tasks.get(taskId);
+        tasks.set(taskId, {...previous, attention: text, reason: validText(event.reason, previous.reason), requires_review: event.requires_review === true || previous.requires_review}); renderTasks();
+      }
+      break;
+    }
     case 'screenshot': {
       if (typeof event.data !== 'string' || event.data.length > 3000000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(event.data)) { addActivity('An unsupported screenshot was rejected'); break; }
       $('desktop-image').src = event.data; $('desktop-image').hidden = false; $('expanded-image').src = event.data; $('preview-empty').hidden = true;
       $('preview-state').textContent = 'SNAPSHOT'; $('preview-state').classList.add('ready'); $('expand-preview').disabled = false;
-      $('preview-title').textContent = validText(event.title, 'Your desktop'); $('screenshot-time').textContent = `Captured ${timeLabel(new Date())}`;
+      $('preview-title').textContent = validText(event.title, 'Your desktop'); $('screenshot-time').textContent = `Snapshot received ${timeLabel(new Date())}`;
       addActivity('Desktop snapshot received'); break;
     }
     case 'task': {
       if (!taskId) break;
+      if (event.command_type && event.command_type !== 'task') break;
       const previous = tasks.get(taskId) || {};
       const state = validText(event.state, previous.state || 'queued');
-      tasks.set(taskId, {...previous, text: validText(event.text, previous.text || 'Desktop task'), state});
+      const stillPaused = ['paused', 'failed'].includes(state);
+      const reviewResolved = event.requires_review === false && previous.requires_review === true;
+      tasks.set(taskId, {...previous, text: validText(event.text, previous.text || 'Desktop task') || previous.text || 'Desktop task', state,
+        reason: validText(event.reason, stillPaused && !reviewResolved ? previous.reason : null),
+        requires_review: typeof event.requires_review === 'boolean' ? event.requires_review : previous.requires_review === true,
+        attention: validText(event.detail, stillPaused && !reviewResolved ? previous.attention : '')});
       if (!selectedTask || state === 'running' || state === 'awaiting_approval') selectedTask = taskId;
       if (previous.state !== state) addActivity(`${stateLabel(state)} · ${(tasks.get(taskId).text).slice(0, 55)}`);
-      if (['completed', 'cancelled', 'failed'].includes(state)) { for (const [id, approval] of approvals) if (approval.task_id === taskId) approvals.delete(id); renderApprovals(); }
+      if (state !== 'awaiting_approval') { for (const [id, approval] of approvals) if (approval.task_id === taskId) approvals.delete(id); renderApprovals(); }
       renderTasks(); break;
     }
     case 'approval':
       if (typeof event.approval_id !== 'string') break;
       approvals.set(event.approval_id, {...event, task_id: taskId}); renderApprovals(); addActivity('An action is waiting for your approval'); break;
     case 'context': {
-      const used = Number(event.used), limit = Number(event.limit), checkpoints = Number(event.checkpoints);
-      if (Number.isFinite(used) && Number.isFinite(limit) && used >= 0 && limit > 0) {
-        $('context-label').textContent = `${Math.round(used / limit * 100)}%`;
-        $('context-progress').value = Math.min(100, used / limit * 100);
-        $('context-progress').setAttribute('aria-valuetext', `${used.toLocaleString()} of ${limit.toLocaleString()} tokens`);
+      const view = contextView(event);
+      if (tasks.has(taskId)) {
+        const previous = tasks.get(taskId);
+        tasks.set(taskId, {...previous, context: view, reason: previous.requires_review ? previous.reason : view.reason || previous.reason});
+        renderTasks();
       }
-      if (Number.isFinite(checkpoints) && checkpoints >= 0) $('checkpoint-label').textContent = `${checkpoints} checkpoint${checkpoints === 1 ? '' : 's'} saved`;
+      if (!selectedTask || selectedTask === taskId) renderContext(view);
       break;
     }
   }
@@ -264,6 +309,7 @@ function lock(silent = false) {
   $('preview-state').textContent = 'STANDBY'; $('preview-state').classList.remove('ready'); $('preview-title').textContent = 'Desktop preview'; $('expand-preview').disabled = true;
   $('screenshot-time').textContent = 'No screenshot captured'; $('model-name').textContent = 'Local intelligence'; $('model-detail').textContent = 'Your model appears when connected';
   $('device-name').textContent = 'Connect your desktop'; $('context-progress').value = 0; $('context-label').textContent = '—'; $('checkpoint-label').textContent = 'No task running';
+  $('context-detail').textContent = 'Waiting for model telemetry'; $('context-reason').hidden = true; $('context-progress').removeAttribute('aria-valuetext');
   $('activity-list').replaceChildren(); $('pair-code').value = ''; $('task-input').value = '';
   if ($('image-dialog').open) $('image-dialog').close();
   renderTasks(); renderApprovals(); updateConnection();
