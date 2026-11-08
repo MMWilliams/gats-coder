@@ -33,7 +33,7 @@ Worktree C:/Users/reese/gats-coder/.claude/worktrees/ledger-remote-control, bran
 
 # 5. Exact next step
 
-1. User runs `ledger-remote -Setup` in their own PowerShell window (commit 91946e7, installed at ~/bin/ledger-remote.ps1). It deploys the relay only if its served app.js/protocol.js differ from this build, stores the Gmail app password (hidden prompt, page opened for them), opens TextFree in the persistent profile, runs jobs.json.pending once visibly, enables it, and shows the pairing QR. Agent sessions can't run it: production deploys are classifier-blocked and the prompts are interactive.
+1. Relay DEPLOYED 2026-11-08 by the user's first -Setup run (release 126; protocol.js has 'proposed'). That run then threw a 502 because the post-deploy check fired while the release booted; fixed in bd734ef (polls up to 3 min) and installed. User re-runs `ledger-remote -Setup` in their own PowerShell window: step 1 reports current, then the Gmail app password (hidden prompt), TextFree sign-in in the persistent profile, first visible run of jobs.json.pending then enable, pairing QR. Agent sessions can't run it: the prompts are interactive.
 2. Then verify: https://ledger.66-175-212-149.sslip.io/protocol.js contains 'proposed'; the phone shows the sweep notice with contact sheet, reply notices and drafts, and four TextFree tasks (fewer if an agent already replied by email).
 -Setup checks run 11-08: parse 0 errors (installed copy identical); live-relay hash compare reports stale now and current against its own bytes; jobs block runs a job once, enables byte-identical, skips on rerun, and keeps pending on a failing job; profile skip works. The deploy branch and the Gmail prompt weren't exercised (production and interactive).
 
