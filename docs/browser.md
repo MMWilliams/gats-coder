@@ -92,6 +92,14 @@ Ollama's model library. Neither requires a paid inference provider. Select it
 with `--model huihui_ai/qwen3-abliterated:8b`. The default remains the 9B model;
 neither model has completed the public spreadsheet acceptance check yet.
 
+`ledger browser --attach [URL]` takes over a tab in your running, signed-in
+Chrome instead of launching an isolated one. It needs the Playwright Extension
+(Chrome Web Store id `mmlmfjhmonkocbjadbfplnigmagldckm`); Chrome shows its
+connect page and you approve the connection there. With a URL, Ledger selects
+the first open tab whose address contains it, or stops and lists the tabs;
+without one, ask the model to find the tab. Ledger never closes your tabs on
+exit. The task runs with every sign-in in that Chrome profile.
+
 Further requests in either session:
 
 - "Open this URL and summarize its table."

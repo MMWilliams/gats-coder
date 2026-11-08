@@ -1041,7 +1041,9 @@ class WorkReferenceLoopError(RuntimeError):
 
 
 class Browser:
-    def __init__(self, output: Path, *, headless=False, runtime=None, logins=None, profile=None):
+    attached = False
+
+    def __init__(self, output: Path, *, headless=False, runtime=None, logins=None, profile=None, attach=False):
         # Snapshot the supplied bundle: caller mutation must not retarget an
         # active session or turn its private-credential policy on/off.
         self.logins = deepcopy(logins) if logins is not None else None
@@ -1074,21 +1076,27 @@ class Browser:
         self._bound_work_reference_contracts = None
         self._bound_work_reference_ids = ()
         self._last_observed_origin = None
+        self.attached = attach
         self.temp = tempfile.TemporaryDirectory(prefix="ledger-browser-")
         self.scratch = Path(self.temp.name)
         self.server = None
         try:
             # Explicit config avoids inheriting a user's Chrome channel/profile.
             config = self.scratch / "config.json"
-            config.write_text(json.dumps({"browser": {
+            browser_config = {"browser": {
                 # A profile keeps one deliberate sign-in (Ledger Remote);
                 # every other caller stays in an in-memory isolated profile.
                 "browserName": "chromium", "isolated": profile is None,
                 **({"userDataDir": str(Path(profile).resolve())} if profile is not None else {}),
                 "launchOptions": {"channel": "chromium", "headless": headless,
                                   "chromiumSandbox": True},
-                "contextOptions": {"serviceWorkers": "block", **({'acceptDownloads': False} if self._credential_mode else {})}},
-                "outputDir": str(self.scratch / "artifacts")}), encoding="utf-8")
+                "contextOptions": {"serviceWorkers": "block", **({'acceptDownloads': False} if self._credential_mode else {})}}}
+            if attach:
+                # The user's running Chrome, through the Playwright extension,
+                # which asks them there to approve the connection.
+                browser_config = {"extension": True, "browser": {
+                    "browserName": "chromium", "launchOptions": {"channel": "chrome"}}}
+            config.write_text(json.dumps({**browser_config, "outputDir": str(self.scratch / "artifacts")}), encoding="utf-8")
             from .credentials import child_env
             env = {k: v for k, v in child_env().items()
                    if not k.upper().startswith("PLAYWRIGHT_MCP_")}
@@ -1099,7 +1107,7 @@ class Browser:
                        str(self.runtime / "node_modules/@playwright/mcp/cli.js"),
                        "--config", str(config), "--no-webmcp",
                        "--sandbox", "--caps", "vision,pdf", "--ignore-roots"]
-            if profile is None:
+            if profile is None and not attach:
                 command.insert(4, "--isolated")
             if headless:
                 command.append("--headless")
@@ -1126,7 +1134,9 @@ class Browser:
         try:
             if self.server is not None:
                 try:
-                    self.server._rpc("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5)
+                    # browser_close would close the user's own tabs when attached.
+                    if not self.attached:
+                        self.server._rpc("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5)
                 except Exception:
                     pass
                 finally:
@@ -1141,6 +1151,18 @@ class Browser:
                 self.temp.cleanup()
                 if getattr(self, 'logins', None) is not None:
                     self.logins.clear()
+
+    def select_tab(self, url):
+        """Make the first open tab whose address contains url current; returns its list line."""
+        listing = self.server.call('browser_tabs', {'action': 'list'})
+        for line in listing.splitlines():
+            tab = re.match(r'- (\d+):.*\]\(([^)]*)\)', line)
+            if tab and url.lower() in tab[2].lower():
+                result = self.server.call('browser_tabs', {'action': 'select', 'index': int(tab[1])})
+                if result.startswith('TOOL ERROR'):
+                    raise RuntimeError(result)
+                return line[2:]
+        raise ValueError(f'No open tab matches {url}. Open tabs:\n{listing}')
 
     def __enter__(self):
         return self
@@ -2611,6 +2633,9 @@ def add_parser(sub):
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--base-url", default="http://127.0.0.1:11434", help="local Ollama origin (loopback only)")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--attach", nargs="?", const="", metavar="URL",
+                        help="take over a tab in your running Chrome (needs the Playwright Extension); "
+                             "URL picks the first tab whose address contains it")
     parser.add_argument("--no-thinking", action="store_true", help="use the local model's non-thinking generation profile")
     parser.add_argument("--json-tools", action="store_true", help="use declared JSON action schemas instead of native tool encoding")
     parser.add_argument("--ask", help="run one browser request, then exit")
@@ -2660,7 +2685,11 @@ def run(args):
                             **({'thinking': False} if getattr(args, 'no_thinking', False) else {}))
         model.json_tools = bool(getattr(args, 'json_tools', False))
         model.preflight()
-        with Browser(Path(args.output), headless=args.headless, **({'logins': logins} if logins else {})) as browser:
+        attach = getattr(args, 'attach', None)
+        with Browser(Path(args.output), headless=args.headless, attach=attach is not None,
+                     **({'logins': logins} if logins else {})) as browser:
+            if attach:
+                print(f"Took over tab {browser.select_tab(attach)}")
             agent = BrowserAgent(model, browser, args.max_tools)
             if args.ask:
                 with spinner("working in the browser") as progress:
@@ -2669,7 +2698,7 @@ def run(args):
                 return 2 if agent.exhausted else 0
             print(f"LEDGER browser | {model.model} | local inference\n"
                   f"Exports: {browser.data.output}\n"
-                  "Isolated browser; no saved conversation. /help for commands.")
+                  f"{'Your Chrome' if browser.attached else 'Isolated browser'}; no saved conversation. /help for commands.")
             while True:
                 try:
                     request = input("browser> ").strip()
