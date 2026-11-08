@@ -1,4 +1,4 @@
-param([switch]$Stop, [string]$SignIn, [switch]$Setup, [switch]$Open)
+param([switch]$Stop, [string]$SignIn, [switch]$Setup, [switch]$Open, [switch]$Keys)
 $ErrorActionPreference = 'Stop'
 if ($Stop) {
     Stop-ScheduledTask -TaskName LedgerRemoteAgent
@@ -13,6 +13,28 @@ if ($SignIn) {
     # Opens Ledger's persistent browser profile here, at the PC, for a one-time sign-in.
     Set-Location $runtime
     & $python -B -m ledger.remote_agent --config $config --sign-in $SignIn
+    exit
+}
+
+if ($Keys) {
+    # Accounts need the owner's own sign-up; keys go in at a hidden prompt, each only once.
+    Set-Location $runtime
+    $services = @(
+        @{Name = 'rentcast'; ApiHost = 'api.rentcast.io'; Page = 'https://www.rentcast.io/api'},
+        @{Name = 'telnyx'; ApiHost = 'api.telnyx.com'; Page = 'https://portal.telnyx.com'}
+    )
+    foreach ($service in $services) {
+        $name = $service.Name
+        if ((& $python -B -c "import sys; from ledger import credentials; print(sys.argv[1] in credentials.stored())" $name).Trim() -eq 'True') {
+            Write-Output "$name key already stored"
+            continue
+        }
+        Write-Output "$name`: sign up on the page that just opened, create an API key, then paste it below."
+        Start-Process $service.Page
+        & $python -B -m ledger setup --key $name --host $service.ApiHost
+        if ($LASTEXITCODE -ne 0) { Write-Output "$name key not stored. Run ledger-remote -Keys again when you have it." }
+    }
+    Set-Location $env:USERPROFILE
     exit
 }
 
