@@ -12,6 +12,8 @@ Browser mode uses isolated Chromium. Sign in locally or with a site's phone/QR f
 
 ## Local jobs, drafts and sign-ins
 
+`ledger-remote -Setup` activates everything below in one step at the PC. It deploys the relay only when its served UI differs from this build. It opens Google's app-password page and stores the password at a hidden prompt, and opens TextFree for a one-time sign-in. It runs each pending job once so you can see the output, then enables `jobs.json`. It ends with the usual pairing QR. Each part checks its own state first, so re-running it is safe.
+
 - `~/.ledger/remote/data/jobs.json` lists scheduled local jobs: `[{"name", "cwd", "argv", "at": ["08:00", "18:00"], "timeout"}]`. The worker runs each job once for its latest due slot that day, catching up after downtime, and records the slot before running so a crash never repeats it. A failed job becomes a notice.
 - Jobs hand results to the phone by writing JSON files to `~/.ledger/remote/data/outbox/`. Each file name becomes one fixed task, so a re-written draft can't create a second task. Kinds: `notice` (title, body, optional image), `email` (from, to, subject, body, optional in_reply_to/references/receipt_log) and `browser` (title, task). Malformed files move to `outbox/rejected/`.
 - Email and browser items arrive as **Ready for your review** tasks. Start opens the approval panel with the exact recipient, subject and body. Gmail SMTP sends only after Approve; a failure after approval is recorded as uncertain and never resent automatically. Browser items still ask for every click and keystroke.

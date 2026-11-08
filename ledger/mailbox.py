@@ -28,8 +28,8 @@ class MailError(RuntimeError):
 def _password() -> str:
     secret = credentials.get('gmail')
     if not secret:
-        raise MailError('No Gmail app password stored; run: python -m ledger setup --key gmail')
-    return secret
+        raise MailError('No Gmail app password stored; run: ledger-remote -Setup')
+    return secret.replace(' ', '')  # Google shows app passwords in spaced groups of four
 
 
 def _failure(protocol: str, exc: Exception) -> MailError:
