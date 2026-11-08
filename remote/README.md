@@ -10,6 +10,14 @@ When the desktop model reports that it finished, the task stays paused for you t
 
 Browser mode uses isolated Chromium. Sign in locally or with a site's phone/QR flow. Password entry into a protected credential prompt is not yet exposed through this remote UI. Never confuse a model report with verification of a real-world outcome. The UI preserves this distinction and retains paused work for review.
 
+## Local jobs, drafts and sign-ins
+
+- `~/.ledger/remote/data/jobs.json` lists scheduled local jobs: `[{"name", "cwd", "argv", "at": ["08:00", "18:00"], "timeout"}]`. The worker runs each job once for its latest due slot that day, catching up after downtime, and records the slot before running so a crash never repeats it. A failed job becomes a notice.
+- Jobs hand results to the phone by writing JSON files to `~/.ledger/remote/data/outbox/`. Each file name becomes one fixed task, so a re-written draft can't create a second task. Kinds: `notice` (title, body, optional image), `email` (from, to, subject, body, optional in_reply_to/references/receipt_log) and `browser` (title, task). Malformed files move to `outbox/rejected/`.
+- Email and browser items arrive as **Ready for your review** tasks. Start opens the approval panel with the exact recipient, subject and body. Gmail SMTP sends only after Approve; a failure after approval is recorded as uncertain and never resent automatically. Browser items still ask for every click and keystroke.
+- Gmail access uses an app password sealed in Ledger's vault: `python -m ledger setup --key gmail` (hidden prompt), run from the runtime directory. `ledger/mailbox.py` reads over IMAP and sends over SMTP.
+- The remote browser keeps one persistent Chromium profile (`data/browser-profile`). Sign in once at the PC with `ledger-remote -SignIn https://messages.textfree.com` while no browser task is running. Every other Ledger browser stays isolated.
+
 ## Continuity and privacy
 
 - The original task and exact input receipts are encrypted in the local SQLite store. Inputs have a writeahead record: an interrupted action is reported as uncertain, not automatically repeated.
