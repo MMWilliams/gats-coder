@@ -1,4 +1,4 @@
-param([switch]$Stop, [string]$SignIn, [switch]$Setup)
+param([switch]$Stop, [string]$SignIn, [switch]$Setup, [switch]$Open)
 $ErrorActionPreference = 'Stop'
 if ($Stop) {
     Stop-ScheduledTask -TaskName LedgerRemoteAgent
@@ -94,6 +94,13 @@ for ($attempt=0; $attempt -lt 10; $attempt++) {
 }
 if ((Get-ScheduledTask -TaskName LedgerRemoteAgent).State -ne 'Running') {
     throw 'Ledger agent did not start. Check the LedgerRemoteAgent scheduled task.'
+}
+if ($Open) {
+    # Incognito keeps the secret pairing link out of Chrome's history and sync.
+    Set-Location $runtime
+    $link = (& $python -B -c "from pathlib import Path; from ledger.remote_pair import pairing_link; from ledger.remote_protocol import read_config; print(pairing_link(read_config(Path.home() / '.ledger/remote/config.dpapi')))").Trim()
+    Start-Process chrome "--incognito --new-window $link"
+    exit
 }
 $arguments = '-w new --size 100,54 new-tab --title "Ledger Remote - private pairing" --suppressApplicationTitle -d "' + $runtime + '" "' + $python + '" -B -m ledger.remote_pair'
 Start-Process -FilePath 'wt.exe' -ArgumentList $arguments -WindowStyle Normal

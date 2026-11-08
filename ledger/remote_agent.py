@@ -84,7 +84,7 @@ class Worker:
         value.update(metadata)
         # A denied review does not resolve an earlier potentially executed input.
         if pending:value['requires_review']=True
-        if text is not None:value['text']=text
+        if text is not None:value['text']=command.get('title',text)
         self.emit(identity,value)
         return value
 
@@ -477,7 +477,7 @@ class Worker:
         else:
             task=item['task']
             if not isinstance(task,str) or not 1<=len(task)<=12000:raise ValueError('Browser task text required')
-            command.update(text=task,_proposed=True)
+            command.update(text=task,title=title[:300],_proposed=True)
         return command
 
     def ingest_outbox(self):

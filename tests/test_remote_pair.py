@@ -125,3 +125,11 @@ def test_windows_console_mode_is_restored_after_output_failure(monkeypatch):
             assert supported
             raise RuntimeError('synthetic output failure')
     assert calls == [(123, 5), (123, 1)]
+
+
+def test_pairing_link_is_what_the_qr_encodes(monkeypatch):
+    seen = []
+    monkeypatch.setattr(remote_pair, 'terminal_qr', lambda link, columns: seen.append(link))
+    remote_pair.display_pairing(PAIR, io.StringIO(), columns=200, ansi=True)
+    assert seen == [PAIR['url'].rstrip('/') + '/#pair=' + remote_pair.pairing_code(PAIR)]
+    assert seen == [remote_pair.pairing_link(PAIR)]

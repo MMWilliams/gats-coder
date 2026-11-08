@@ -14,6 +14,11 @@ def pairing_code(config):
                               'key': config['key']}, separators=(',', ':')).encode())
 
 
+def pairing_link(config):
+    # URL fragments stay in the browser and are immediately scrubbed by the UI.
+    return config['url'].rstrip('/') + '/#pair=' + pairing_code(config)
+
+
 def terminal_qr(link, columns):
     """Render two square QR modules per cell, including the four-module quiet zone."""
     try:
@@ -41,9 +46,7 @@ def terminal_qr(link, columns):
 
 def display_pairing(config, stream, *, columns, ansi):
     code = pairing_code(config)
-    # URL fragments stay in the browser and are immediately scrubbed by the UI.
-    link = config['url'].rstrip('/') + '/#pair=' + code
-    rendered = terminal_qr(link, columns) if ansi else None
+    rendered = terminal_qr(pairing_link(config), columns) if ansi else None
     print('LEDGER REMOTE - PRIVATE DEVICE PAIRING\n', file=stream)
     print('Open ' + config['url'] + ' on your phone or browser.\n', file=stream)
     if rendered:

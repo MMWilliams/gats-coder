@@ -191,3 +191,14 @@ def test_browser_default_stays_isolated_and_profile_is_opt_in(tmp_path, monkeypa
     assert '--isolated' not in kept['command']
     assert kept['config']['browser']['isolated'] is False
     assert kept['config']['browser']['userDataDir'] == str((tmp_path / 'profile').resolve())
+
+
+def test_browser_task_is_labelled_by_its_title_and_runs_its_full_text(tmp_path):
+    w = worker(tmp_path)
+    drop(w, 'sms.json', {'kind': 'browser', 'title': 'Text Emma', 'task': 'Send this exact TextFree message once.'})
+    w.ingest_outbox()
+    identity, command, _ = w.store.tasks()[0]
+    assert command['text'] == 'Send this exact TextFree message once.'
+    w.state(identity, 'running', command['text'])
+    assert {e['text'] for e in events(w) if e['type'] == 'task'} == {'Text Emma'}
+    w.store.close()
