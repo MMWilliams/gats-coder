@@ -108,13 +108,15 @@ def test_invalid_envelope_is_rejected_before_actual_agent_dispatch(decision):
     {'tool': 'commit_memory', 'arguments': {**VALID[7]['arguments'], 'punctuation_role': 'strip_every_period'}},
 ])
 def test_invalid_declared_arguments_never_reach_browser(decision):
+    # Bad arguments are a tool error the model can correct, not the end of the task.
     client, requests = provider(decision)
     dispatches = []
     backend = SimpleNamespace(tools=TOOLS,
         call=lambda name, args: (dispatches.append((name, args)) or {'text': 'visible'}))
-    with pytest.raises((RuntimeError, ValueError)):
-        browser.BrowserAgent(client, backend, max_tools=1).ask('One task.')
+    agent = browser.BrowserAgent(client, backend, max_tools=1)
+    agent.ask('One task.')
     assert dispatches == [] and len(requests) == 1
+    assert agent.messages[-1]['content'].startswith('TOOL ERROR')
 
 
 def test_generated_schema_has_disjoint_branches_and_exact_declared_parameters():

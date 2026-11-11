@@ -385,6 +385,34 @@ def parse_json_decision(value, tools, *, completion_protocol=LEGACY_PROTOCOL):
     return deepcopy(value)
 
 
+def _argument_problem(value, tools):
+    """Why a well-formed call to an offered tool cannot be dispatched, else None.
+
+    Only the envelope is trusted here. The model re-authors the call from this
+    text; the host never repairs arguments.
+    """
+    if (not isinstance(value, dict) or set(value) != {'tool', 'arguments'}
+            or not isinstance(value['arguments'], dict)):
+        return None
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    function = next((tool['function'] for tool in tools
+                     if tool['function']['name'] == value['tool']), None)
+    if function is None:
+        return None
+    schema, arguments = _tool_parameters(function.get('parameters')), value['arguments']
+    missing = [key for key in schema.get('required', []) if key not in arguments]
+    unexpected = ([key for key in arguments if key not in schema.get('properties', {})]
+                  if schema.get('additionalProperties') is False else [])
+    detail = '; '.join(label + ', '.join(keys) for label, keys in (
+        ('missing required: ', missing), ('unexpected: ', unexpected)) if keys)
+    return (f"arguments do not match the declared {value['tool']} schema "
+            f"({detail or 'a value has the wrong type, length or range'}). "
+            'Action not executed. Send the complete call again.')
+
+
 def _json_object(pairs):
     result = {}
     for key, value in pairs:
@@ -845,14 +873,25 @@ class LocalOllama:
         if response.get("done_reason") == "length":
             raise ModelOutputLimitError("Model response reached its token limit; narrow the request")
         content = response.get("message", {}).get("content", "")
+        problem = None
         try:
-            decision = parse_json_decision(json.loads(content, object_pairs_hook=_json_object,
-                                                      parse_constant=_reject_json_constant), tools,
-                                           completion_protocol=getattr(self, 'completion_protocol', LEGACY_PROTOCOL))
+            value = json.loads(content, object_pairs_hook=_json_object, parse_constant=_reject_json_constant)
+            try:
+                decision = parse_json_decision(value, tools, completion_protocol=getattr(
+                    self, 'completion_protocol', LEGACY_PROTOCOL))
+            except RuntimeError:
+                # Provider grammars do not enforce every schema keyword. A call
+                # to an offered tool with bad arguments goes back to the model
+                # as a tool error; BrowserAgent never dispatches it.
+                problem = _argument_problem(value, tools)
+                if problem is None:
+                    raise
+                decision = value
         except (ValueError, TypeError) as exc:
             raise RuntimeError("Local model returned invalid structured output") from exc
         if 'tool' in decision:
             return {"role": "assistant", "content": "", '_ledger_json_content': content, **(
+                {'_ledger_invalid_decision': problem} if problem else {}), **(
                 {"thinking": response['message']['thinking']} if 'thinking' in response.get('message', {}) else {}),
                 "tool_calls": [{"function": {
                 "name": decision["tool"], "arguments": decision["arguments"]}}]}
@@ -2396,6 +2435,7 @@ class BrowserAgent:
         # An explicit resume gets a new bounded attempt without retiring evidence
         # or resetting the provider epoch. Ordinary observations reset the streak.
         empty_read_signature, empty_read_count, empty_read_reminded = None, 0, False
+        invalid_streak = 0
         while True:
             self._check_host_control()
             self._compact_observations()
@@ -2460,6 +2500,8 @@ class BrowserAgent:
                 self._check_host_control()
                 raise
             self._check_host_control()
+            invalid = message.pop('_ledger_invalid_decision', None)
+            invalid_streak = invalid_streak + 1 if invalid else 0
             serialized = json.dumps(message, ensure_ascii=False)
             if redact(serialized) != serialized:
                 raise RuntimeError('Model output matched a private credential value; stopped before dispatch')
@@ -2516,6 +2558,8 @@ class BrowserAgent:
                             raise
                     try:
                         self._check_host_control()
+                        if invalid:
+                            raise ValueError(invalid)
                         if mixed_terminal:
                             raise ValueError('task_finish must be the sole call; entire mixed batch rejected')
                         if self._terminal_broker is not None and (
@@ -2612,6 +2656,13 @@ class BrowserAgent:
                     reply = "Verified completion: " + str(evidence)
                     self.messages.append({"role": "assistant", "content": reply})
                     return reply
+            if invalid_streak >= 3:
+                self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'invalid_decision'
+                return ('Paused after three consecutive decisions with invalid tool arguments. '
+                        'No invalid action was executed; the task and browser remain available '
+                        'for explicit resume.')
             if empty_read_count >= 6:
                 self._check_host_control()
                 self.exhausted = True
