@@ -366,6 +366,48 @@ def json_tool_schema(tools, *, completion_protocol=LEGACY_PROTOCOL):
     return {'oneOf': branches}
 
 
+def _fold_choice(base, branch):
+    """base AND branch as one object schema, or None when they disagree."""
+    if not isinstance(branch, dict) or branch.keys() - {'properties', 'required'}:
+        return None
+    result = deepcopy(base)
+    for name, extra in branch.get('properties', {}).items():
+        current = result.setdefault('properties', {}).setdefault(name, {})
+        if not isinstance(current, dict) or not isinstance(extra, dict) or any(
+                key in current and current[key] != value for key, value in extra.items()):
+            return None
+        current.update(deepcopy(extra))
+    required = result.get('required', [])
+    result['required'] = [*required, *(key for key in branch.get('required', []) if key not in required)]
+    return result
+
+
+def grammar_format(node):
+    """Wire-only rewrite of a format schema for Ollama's grammar compiler.
+
+    llama.cpp's converter reads an object's anyOf/oneOf INSTEAD of its own
+    properties, so the object's required fields vanish from the grammar and the
+    model cannot emit them. Fold the object into each branch. When a branch
+    disagrees with the object, drop the choice on the wire: looser is safe
+    because the host validates every decision against the original schema.
+    """
+    if isinstance(node, list):
+        return [grammar_format(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    choice = next((key for key in ('anyOf', 'oneOf') if key in node), None)
+    base = {key: value for key, value in node.items() if key != choice}
+    if choice and base.keys() & {'properties', 'required'}:
+        folded = [_fold_choice(base, branch) for branch in node[choice]]
+        node = {'anyOf': folded} if all(folded) else base
+    return {key: ({name: grammar_format(value) for name, value in values.items()}
+                  if key in ('properties', '$defs', 'definitions') and isinstance(values, dict)
+                  else grammar_format(values)
+                  if key in ('items', 'additionalProperties', 'not', 'anyOf', 'oneOf', 'allOf')
+                  else values)
+            for key, values in node.items()}
+
+
 def parse_json_decision(value, tools, *, completion_protocol=LEGACY_PROTOCOL):
     """Reject an invalid provider decision before BrowserAgent can dispatch it."""
     schema = json_tool_schema(tools, completion_protocol=completion_protocol)
@@ -612,7 +654,7 @@ class LocalOllama:
         if mode == 'native':
             payload['tools'] = deepcopy(tools)
         else:
-            payload['format'] = json_tool_schema(tools, completion_protocol=completion)
+            payload['format'] = grammar_format(json_tool_schema(tools, completion_protocol=completion))
             protocol = self._json_protocol(tools, completion_protocol=completion)
             history = payload['messages']
             if history and history[0].get('role') == 'system':
