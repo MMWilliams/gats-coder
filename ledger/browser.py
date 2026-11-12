@@ -28,7 +28,7 @@ from pathlib import Path
 from .mcp import MCPServer
 from .browser_budget import (PreparedRequest, RequestBudget, ContextBudgetError,
                              ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY,
-                             readback_cap)
+                             readback_cap, RECOVERY_TOKENS)
 from .browser_work import WORK_TOOLS, WORK_TOOL_NAMES, WorkNotebook, WorkReferenceError, record_digest
 from .browser_context import compact_native_observations, retire_checkpoint, retired_bytes
 from .browser_terminal import (LEGACY_PROTOCOL, TASK_FINISH_PROTOCOL, FINISH_TOOL_NAME,
@@ -569,6 +569,13 @@ class ModelOutputLimitError(RuntimeError):
     """The provider stopped before a complete model decision was available."""
 
 
+class DecisionCutError(ModelOutputLimitError):
+    """A JSON decision was cut at the output limit; the agent returns it to the model."""
+    def __init__(self, tokens):
+        super().__init__("Model response reached its token limit; narrow the request")
+        self.tokens = tokens
+
+
 class HostControlSignal(BaseException):
     """Trusted host interruption, never an ordinary model-recoverable tool error.
 
@@ -649,7 +656,8 @@ class LocalOllama:
             raise ValueError('Transport must be native or json')
         options = self.generation_options()
         if recovery:
-            options['num_predict'] = min(options['num_predict'], max(1, self._budget().recovery_remaining))
+            # Each recovery call fits the reserve that normal mode kept for it.
+            options['num_predict'] = min(options['num_predict'], RECOVERY_TOKENS)
         payload = {'model': self.model, 'messages': self._message_history(messages, json_mode=mode == 'json')}
         protocol = None
         if mode == 'native':
@@ -914,7 +922,7 @@ class LocalOllama:
     def _json_chat(self, messages, tools, *, recovery=False):
         response = self._dispatch_prepared(self.prepare_request(messages, tools, transport='json', recovery=recovery), recovery=recovery)
         if response.get("done_reason") == "length":
-            raise ModelOutputLimitError("Model response reached its token limit; narrow the request")
+            raise DecisionCutError(response.get('eval_count'))
         content = response.get("message", {}).get("content", "")
         problem = None
         try:
@@ -1290,6 +1298,7 @@ class Browser:
                 cap = getattr(self, '_provider_readback_chars', None)
                 if cap is not None:
                     self.work.cap_checkpoint_budget(cap)
+                self.work.prefer_records = getattr(self, '_provider_context_pressure', False)
             self._check_work_reference_contract(name, arguments)
             receipt = self.work.call(name, arguments)
         except WorkReferenceError as exc:
@@ -2549,6 +2558,22 @@ class BrowserAgent:
                 # Actual dispatch/fallback has its own admission check. Never
                 # blindly repeat a request rejected at that lower boundary.
                 return self._provider_incomplete()
+            except DecisionCutError as cut:
+                self._check_host_control()
+                # Like an invalid decision: nothing ran, the model gets the reason.
+                invalid_streak += 1
+                if invalid_streak >= 3:
+                    self.exhausted = True
+                    self.paused = True
+                    self.pause_reason = 'invalid_decision'
+                    return ('Paused after three consecutive incomplete or invalid decisions. '
+                            'No such action was executed; the task and browser remain available '
+                            'for explicit resume.')
+                self._append_host_notice('decision_cut', {'instruction':
+                    'Your previous decision was cut at %s output tokens before it was complete; '
+                    'nothing was executed. Send a shorter decision: store fewer records per call.'
+                    % cut.tokens})
+                continue
             except ModelOutputLimitError:
                 self._check_host_control()
                 if not self.pause_on_output_limit:

@@ -243,12 +243,9 @@ class RequestBudget:
         self.recovery_spent = 0
         self.recovery_measured = 0
         self.recovery_usage_known = True
+        self.recovery_closed = False
         self.rejection = None
         self.last_assessment = None
-
-    @property
-    def recovery_remaining(self):
-        return max(0, RECOVERY_TOKENS-self.recovery_spent)
 
     def new_epoch(self):
         self.epoch += 1
@@ -256,6 +253,7 @@ class RequestBudget:
         self.recovery_attempts = self.recovery_spent = 0
         self.recovery_measured = 0
         self.recovery_usage_known = True
+        self.recovery_closed = False
         self.rejection = None
 
     def assess(self, prepared, *, recovery=False, in_flight=False):
@@ -296,7 +294,9 @@ class RequestBudget:
         reason = None
         if prepared.context_limit is None or output is None:
             state, reason = 'insufficient', 'unknown_context_or_output_limit'
-        elif recovery and (self.recovery_attempts-int(in_flight) >= RECOVERY_ATTEMPTS or not self.recovery_remaining):
+        # Recovery is bounded by attempts and the fit check below, not by an
+        # output pool: a pool starved the retry after a rejected store (small25).
+        elif recovery and (self.recovery_attempts-int(in_flight) >= RECOVERY_ATTEMPTS or self.recovery_closed):
             state, reason = 'insufficient', 'recovery_envelope_exhausted'
         elif self.rejection:
             state, reason = 'insufficient', 'provider_rejected_context_epoch'
@@ -324,8 +324,7 @@ class RequestBudget:
             'observation_reserve':observation_reserve,
             'recovery_attempts':self.recovery_attempts, 'recovery_attempt_limit':RECOVERY_ATTEMPTS,
             'recovery_generated_tokens':self.recovery_measured if self.recovery_usage_known else None,
-            'recovery_budget_charged_tokens':self.recovery_spent,
-            'recovery_tokens_remaining':self.recovery_remaining, 'reason':reason,
+            'recovery_budget_charged_tokens':self.recovery_spent, 'reason':reason,
             'added_token_rate':self.added_rate(prepared.provider_id),
             'marginal_token_rate':self.marginal.get(prepared.provider_id),
             'provider_rejection':self.rejection})
@@ -373,18 +372,21 @@ class RequestBudget:
         if recovery:
             if valid:
                 self.recovery_measured += output
+                self.recovery_spent += output
             else:
                 self.recovery_usage_known = False
-            self.recovery_spent += output if valid else self.recovery_remaining
-            if enforce and (not valid or self.recovery_spent > RECOVERY_TOKENS):
+                self.recovery_closed = True
+                self.recovery_spent = max(self.recovery_spent, RECOVERY_TOKENS)
+            if enforce and not valid:
                 result = self.assess(prepared, recovery=True).as_dict()
                 result.update(state='insufficient', admitted=False)
-                result['telemetry']['reason'] = 'recovery_usage_unknown_or_exceeded'
+                result['telemetry']['reason'] = 'recovery_usage_unknown'
                 raise ContextBudgetError(result)
 
     def failure(self, prepared, error, *, recovery=False, usage_known=False):
         if recovery:
-            self.recovery_spent = RECOVERY_TOKENS
+            self.recovery_closed = True
+            self.recovery_spent = max(self.recovery_spent, RECOVERY_TOKENS)
             self.recovery_usage_known = self.recovery_usage_known and usage_known
         if isinstance(error, ProviderContextRejection):
             self.rejection = {**error.assessment['telemetry']['provider_rejection'], 'request_id':prepared.request_id}

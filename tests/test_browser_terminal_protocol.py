@@ -525,10 +525,11 @@ def test_provider8192_length_malformed_raw_never_decodes_dispatches_or_finishes(
     model.preflight()
     browser = BrowserDouble()
     agent = BrowserAgent(model, browser, completion_protocol=PROTOCOL)
-    with pytest.raises(RuntimeError, match='token limit'):
-        agent.ask('Report observed results')
+    # A cut JSON decision goes back to the model (small25); three in a row pause resumably.
+    agent.ask('Report observed results')
+    assert agent.paused and agent.pause_reason == 'invalid_decision' and agent.terminal_decision is None
     responses = [p for path, p in state['responses'] if path == '/api/chat']
-    assert len(responses) == 1 and responses[0]['done_reason'] == 'length'
+    assert len(responses) == 3 and all(r['done_reason'] == 'length' for r in responses)
     with pytest.raises(json.JSONDecodeError):
         json.loads(responses[0]['message']['content'])
     assert model.provider_usage.prompt_tokens == 7120 and model.provider_usage.output_tokens == 8192

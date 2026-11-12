@@ -257,6 +257,8 @@ class WorkNotebook:
         self._observations = OrderedDict()
         self._last_checkpoint = None
         self._checkpoint_budget_chars = CHECKPOINT_TOTAL_CHARS
+        # Set by the host for a forced (provider-pressure) checkpoint.
+        self.prefer_records = False
         self._closed = False
         self._private(self.scope)
         self._origin_policy = _json(None if self.allowed_origins is None else sorted(self.allowed_origins))
@@ -763,7 +765,8 @@ class WorkNotebook:
             if _json(checked) != _json(citation):
                 raise ValueError('Work record citation integrity check failed')
         if (required and not fields and not evidence) or (record['status'] == 'done' and not evidence):
-            raise ValueError('Selected records require exactly cited literal fields or evidence; notes alone are insufficient')
+            raise ValueError('Selected records require exactly cited literal fields or evidence; notes alone are '
+                             'insufficient. Use work_store to save the facts as fields cited from their source.')
 
     def checkpoint(self, summary, next_step, record_keys=None, source_ids=None):
         summary = _text(summary, 'checkpoint summary', 10000)
@@ -796,8 +799,17 @@ class WorkNotebook:
                         retained.append(by_key[key])
                     if _result_size(retained) > CHECKPOINT_RECORD_CHARS:
                         raise ValueError('Choose a smaller retained record subset: combined data must fit12000characters for readback')
+                cited = {}
+                for row in rows if self.prefer_records else ():
+                    for citation in [*row['field_evidence'].values(), *row['evidence']]:
+                        cited.setdefault(citation['source_id'], []).append(row['key'])
                 selected_sources = []
                 for source_id in source_ids or []:
+                    if source_id in cited:
+                        # Under pressure a raw copy of facts already in records only bloats readback.
+                        raise ValueError('Source %s is cited by stored record(s) %s; retain those records '
+                                         'with record_keys instead of the raw source.'
+                                         % (source_id, ', '.join(sorted(set(cited[source_id])))))
                     source = deepcopy(self._source(source_id, db))
                     selected_sources.append(source)
                 receipt = {'kind': 'ledger_work_checkpoint', 'checkpoint_id': 'checkpoint-'+uuid.uuid4().hex,
