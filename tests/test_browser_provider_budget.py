@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import math
 import threading
 from types import SimpleNamespace
 from urllib.error import HTTPError
@@ -129,11 +130,11 @@ def test_epoch_drops_old_prompt_floor_without_claiming_exact_removed_tokens():
 
 def test_recovery_is_bounded_by_actual_attempts_including_unknown_failure():
     client,calls=scripted_client([{'prompt_eval_count':12000,'eval_count':25}]*3)
-    for _ in range(2):
+    for _ in range(3):
         client.chat([{'role':'user','content':'chosen checkpoint'}],TOOLS,recovery=True)
     with pytest.raises(browser.ContextBudgetError):
         client.chat([{'role':'user','content':'another chosen checkpoint'}],TOOLS,recovery=True)
-    assert len(calls)==2 and all(c['options']['num_predict']<=2048 for c in calls)
+    assert len(calls)==3 and all(c['options']['num_predict']<=2048 for c in calls)
     client.new_context_epoch()
     assert client.context_assessment([{'role':'user','content':'fresh'}],TOOLS,recovery=True)['admitted']
 
@@ -290,3 +291,40 @@ def test_a_wrapper_cannot_hide_an_additional_wire_retry_inside_one_recovery_atte
         with pytest.raises(browser.ContextBudgetError) as caught:
             client.chat([{'role':'user','content':'public'}],TOOLS,recovery=True)
     assert len(calls)==1 and caught.value.assessment['telemetry']['reason']=='prepared_request_already_dispatched'
+
+
+def test_added_bytes_are_billed_at_the_measured_marginal_rate():
+    budget=browser.RequestBudget()
+    client=LocalOllama(thinking=False)
+    first=[{'role':'user','content':'start'}]
+    a=client.prepare_request(first,TOOLS)
+    budget.observe(a,{'prompt_eval_count':1000,'eval_count':20})
+    assert budget.assess(a).telemetry['added_token_rate']==1.0  # nothing measured yet
+    second=first+[{'role':'user','content':'p'*4000}]
+    b=client.prepare_request(second,TOOLS)
+    added=len(json.dumps(second[-1],ensure_ascii=False,separators=(',',':')).encode())
+    budget.observe(b,{'prompt_eval_count':1020+round(.35*added),'eval_count':30})
+    marginal=round(.35*added)/added
+    assert budget.marginal[b.provider_id]==pytest.approx(marginal)
+    third=second+[{'role':'user','content':'q'*3000}]
+    more=len(json.dumps(third[-1],ensure_ascii=False,separators=(',',':')).encode())
+    t=budget.assess(client.prepare_request(third,TOOLS)).telemetry
+    assert t['matching_anchor'] is True
+    expected=1020+round(.35*added)+30+math.ceil(more*marginal*1.2)
+    assert t['next_prompt_estimate']==expected
+
+
+def test_menu_change_keeps_the_anchor_but_never_bills_above_the_calibrated_estimate():
+    budget=browser.RequestBudget()
+    client=LocalOllama(thinking=False)
+    messages=[{'role':'user','content':'x'*2000}]
+    small=client.prepare_request(messages,TOOLS)
+    budget.observe(small,{'prompt_eval_count':700,'eval_count':10})
+    menu=TOOLS+[function_tool('tool_%d'%i,'Unused action. '*40,{},[]) for i in range(20)]
+    big=client.prepare_request(messages,menu)
+    assert big.contract_id!=small.contract_id
+    t=budget.assess(big).telemetry
+    calibrated=math.ceil(big.prompt_input_bytes*(700/small.prompt_input_bytes)*1.2)+512
+    assert t['matching_anchor'] is True and t['next_prompt_estimate']<=calibrated
+    budget.new_epoch()
+    assert budget.assess(big).telemetry['matching_anchor'] is False

@@ -357,6 +357,14 @@ class WorkNotebook:
             self._open()
             self._checkpoint_budget_chars = min(CHECKPOINT_TOTAL_CHARS, context_chars // 2)
 
+    def cap_checkpoint_budget(self, chars):
+        """Host-only tighter readback cap for the next checkpoint, from the provider budget."""
+        if type(chars) is not int or chars < 0:
+            raise ValueError('Checkpoint readback cap must be a nonnegative integer')
+        with self._lock:
+            self._open()
+            self._checkpoint_budget_chars = min(self._checkpoint_budget_chars, chars)
+
     def _source(self, source_id, db, *, persisted=False):
         _text(source_id, 'source_id', 128)
         source = None if persisted else self._observations.get(source_id)
@@ -811,7 +819,17 @@ class WorkNotebook:
                 if source_chars > CHECKPOINT_SOURCE_CHARS:
                     raise ValueError('Choose a smaller source subset: raw readback data must fit48000characters')
                 if source_chars + record_chars > self._checkpoint_budget_chars:
-                    raise ValueError('Selected checkpoint data exceeds the host context readback budget; choose a smaller subset')
+                    detail = ''
+                    if selected_sources:
+                        sizes = {source['source_id']: self._source_readback_size([source], receipt['checkpoint_id'])
+                                 for source in selected_sources}
+                        largest = max(sizes, key=sizes.get)
+                        detail = ' Largest selected source: %s (%d).' % (largest, sizes[largest])
+                    raise ValueError('Selected checkpoint data exceeds the host context readback budget: '
+                                     'records %d + sources %d = %d characters, budget %d.%s Choose a smaller '
+                                     'subset; store literal facts as records instead of keeping raw sources.'
+                                     % (record_chars, source_chars, record_chars+source_chars,
+                                        self._checkpoint_budget_chars, detail))
                 if _result_size(receipt) > READ_CHARS:
                     raise ValueError('Checkpoint receipt is too large; write a shorter summary and next step')
                 for source in selected_sources:

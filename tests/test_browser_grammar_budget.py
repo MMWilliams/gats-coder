@@ -89,7 +89,7 @@ def test_saved17_full_mcp_menu_is_admitted_without_counting_output_grammar_twice
     assert data['grammar_bytes'] == original['grammar_bytes']
     assert data['wire_bytes'] == original['wire_bytes']
     assert data['output_reserve'] == 8192 and data['recovery_reserve'] == 2048
-    assert data['context_limit'] == 32768 and data['recovery_attempt_limit'] == 2
+    assert data['context_limit'] == 32768 and data['recovery_attempt_limit'] == 3
     assert data['estimate_exact'] is False and data['last_measured_prompt_tokens'] is None
     assert data['next_prompt_estimate'] == (16563 if projection == 'raw_menu' else 16482)
     assert data['uncertainty_tokens'] == 1024
@@ -160,8 +160,10 @@ def test_calibration_uses_prompt_bytes_and_policy_identity_prevents_old_anchor_r
     changed = deepcopy(value); changed['format']['description'] += ' changed grammar'
     other = prepared(changed)
     assessment = budget.assess(other)
-    assert assessment.telemetry['matching_anchor'] is False
-    assert assessment.telemetry['next_prompt_estimate'] == 8912
+    # Same epoch and provider: the grammar is outside the prompt, so the measured
+    # anchor carries over with no added prompt bytes (7000 prompt + 80 output).
+    assert assessment.telemetry['matching_anchor'] is True
+    assert assessment.telemetry['next_prompt_estimate'] == 7080
     assert assessment.telemetry['estimate_exact'] is False
     budget.new_epoch()
     assert budget.assess(other).telemetry['last_measured_prompt_tokens'] is None

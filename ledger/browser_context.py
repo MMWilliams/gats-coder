@@ -257,6 +257,16 @@ def _same_json(left, right):
         return False
 
 
+def retired_bytes(messages, keep_ui=2):
+    """Wire bytes of the messages a checkpoint now would retire."""
+    groups, mandatory = _groups(messages)
+    kept = set(mandatory)
+    for start, end, _ in [group for group in groups if group[2]][-_keep_count(keep_ui):]:
+        kept.update(range(start, end))
+    return sum(len(json.dumps(message, ensure_ascii=False).encode('utf-8'))
+               for index, message in enumerate(messages) if index not in kept)
+
+
 def retire_checkpoint(messages, receipt, *, validate, keep_ui=2):
     """Retire old groups only for a trusted, successful sole checkpoint call.
 

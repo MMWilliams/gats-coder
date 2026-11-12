@@ -103,7 +103,7 @@ def test_measured_pressure_forces_model_checkpoint_then_exact_readback(browser):
             if step == 1:
                 return decision('browser_snapshot', {}, identifier='observe')
             if step == 2:
-                assert names(tools) == {'work_checkpoint'} and recovery
+                assert names(tools) == {'work_checkpoint', 'work_store'} and recovery
                 self.source = observed_source(messages)
                 self.arguments = {'summary': 'My chosen observation.', 'next_step': 'Read it back.',
                                   'source_ids': [self.source]}
@@ -137,7 +137,7 @@ def test_failed_or_mixed_recovery_is_bounded_without_mutation_or_epoch(browser, 
             self.remember(messages, tools, recovery)
             if len(self.calls) == 1:
                 return decision('browser_snapshot', {}, identifier='observe')
-            assert recovery and names(tools) == {'work_checkpoint'}
+            assert recovery and names(tools) == {'work_checkpoint', 'work_store'}
             if len(self.calls) == 2:
                 self.source = observed_source(messages)
             args = {'summary': 'My checkpoint.', 'next_step': 'Read.', 'source_ids': [self.source]}
@@ -326,7 +326,7 @@ def test_actual_local_provider_budget_recovers_with_native_and_json_receipts(bro
         elif step == 2:
             assert payload['options']['num_predict'] == 2048
             if not json_mode:
-                assert names(payload['tools']) == {'work_checkpoint'}
+                assert names(payload['tools']) == {'work_checkpoint', 'work_store'}
             chosen['source'] = observed_source(payload['messages'])
             name, arguments = 'work_checkpoint', {
                 'summary': 'Preserve my observed source.', 'next_step': 'Read the exact saved view.',
@@ -388,7 +388,6 @@ def test_actual_unknown_recovery_usage_stops_before_checkpoint_dispatch(browser)
     assert client.budget_telemetry()['assessment']['telemetry']['epoch'] == 0
 
 
-@pytest.mark.xfail(strict=True, reason='checkpoint/readback livelock, fix awaits a choice (small24, 2026-11-11)')
 @pytest.mark.parametrize('output_tokens,headroom', [(8192, 0), (2048, 2048)], ids=['probe', 'remote'])
 def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, output_tokens, headroom):
     # small24 (2026-11-11): a model that retains every source at a forced
@@ -414,7 +413,7 @@ def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, outpu
     browser._call = page
 
     client = LocalOllama(thinking=False, output_tokens=output_tokens, context_headroom=headroom)
-    sources, dropped, events = {}, set(), []
+    sources, dropped, events, prompts = {}, set(), [], []
 
     def request(path, payload):
         messages, tools = payload['messages'], {t['function']['name']: t for t in payload['tools']}
@@ -425,6 +424,7 @@ def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, outpu
         fixed = len(json.dumps([messages[0], payload['tools']]).encode())
         usage = {'prompt_eval_count': int(.22 * fixed + .35 * len(json.dumps(messages[1:]).encode())),
                  'eval_count': 80}
+        prompts.append(usage['prompt_eval_count'])
         pending = tools.get('work_source', {}).get('function', {}).get('parameters', {}).get('properties', {})
         if 'browser_snapshot' in tools:
             if len(served) == PAGES:
@@ -435,18 +435,45 @@ def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, outpu
             events.append('R')
             name, arguments = 'work_source', {'source_id': pending['source_id']['enum'][0],
                                              'checkpoint_id': pending['checkpoint_id']['enum'][0]}
+        elif 'work_read' in tools and 'work_checkpoint' not in tools:
+            events.append('R')
+            receipt = next(json.loads(m['content']) for m in reversed(messages)
+                           if m.get('tool_name') == 'work_checkpoint')
+            name, arguments = 'work_read', {'key': 'progress', 'checkpoint_id': receipt['checkpoint_id']}
         else:
             assert 'work_checkpoint' in tools, sorted(tools)
             if ''.join(events).rstrip('R').endswith('C') and events[-1] == 'R':
                 events.append('LIVELOCK')
                 return {'message': {'content': 'No browser action was possible.'}, **usage}
-            if events[-1] == 'C' and str(last.get('content')).startswith('TOOL ERROR'):
-                # A greedy but responsive model: gives up its largest source when refused.
-                dropped.add(max((s for s in sources if s not in dropped), key=sources.get))
+            arguments = {'summary': 'Keeping every page I saw.', 'next_step': 'Open the next page.'}
+            refused = re.search(r'budget (\d+)', str(last.get('content')))
+            if events[-1] == 'W':
+                arguments['record_keys'] = ['progress']
+            elif events[-1] == 'C' and refused:
+                # Greedy but responsive: keeps the newest sources that fit the stated
+                # budget, or saves a small progress record when none fits.
+                # Scale its own size notes to the host's reported total.
+                selected = [s for s in sources if s not in dropped]
+                total = int(re.search(r'= (\d+) characters', last['content']).group(1))
+                scale = total / sum(sources[s] for s in selected)
+                room, kept = int(refused.group(1)), []
+                for source in reversed(selected):
+                    if sources[source] * scale <= room:
+                        kept.append(source)
+                        room -= sources[source] * scale
+                dropped.update(s for s in sources if s not in kept)
+                if not kept:
+                    events.append('W')
+                    name, arguments = 'work_store', {'records': [{
+                        'key': 'progress', 'note': 'Read %d pages so far.' % len(served),
+                        'status': 'pending', 'evidence': [], 'fields': [{
+                            'name': 'last_page', 'value': 'page %d' % (len(served) - 1),
+                            'source_id': list(sources)[-1]}]}]}
+                    return {'message': decision(name, arguments, identifier='call-%d' % len(events)), **usage}
+            if 'record_keys' not in arguments:
+                arguments['source_ids'] = [s for s in sources if s not in dropped]
             events.append('C')
-            name, arguments = 'work_checkpoint', {
-                'summary': 'Keeping every page I saw.', 'next_step': 'Open the next page.',
-                'source_ids': [s for s in sources if s not in dropped]}
+            name = 'work_checkpoint'
         return {'message': decision(name, arguments, identifier='call-%d' % len(events)), **usage}
 
     client.request = request
@@ -456,3 +483,33 @@ def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, outpu
     assert 'LIVELOCK' not in events, trace
     assert answer == 'Saw every page.' and not actor.exhausted, (trace, answer)
     assert len(served) == PAGES, trace
+    assert max(prompts) + output_tokens <= 32768, (max(prompts), trace)
+
+
+def test_over_cap_checkpoint_names_sizes_and_commits_nothing(browser):
+    actor = BrowserAgent(BudgetModel(), browser, context_chars=120000)
+    source = re.search(r'^source_id: (\S+)$', browser.call('browser_snapshot', {})['text'], re.M).group(1)
+    arguments = {'summary': 'Keep the page.', 'next_step': 'Continue.', 'source_ids': [source]}
+    browser.set_provider_readback_cap(10)
+    with pytest.raises(ValueError, match=r'= \d+ characters, budget 10\. Largest selected source: '
+                                         + re.escape(source)):
+        browser.call('work_checkpoint', arguments)
+    assert browser.work.checkpoint_references()['checkpoint_ids'] == []
+    browser.set_provider_readback_cap(None)
+    receipt = json.loads(browser.call('work_checkpoint', arguments)['text'])
+    assert browser.work.checkpoint_references()['checkpoint_ids'] == [receipt['checkpoint_id']]
+    assert actor.messages[0]['role'] == 'system'
+
+
+def test_provider_pressure_admits_work_store_but_no_browser_action(browser):
+    source = re.search(r'^source_id: (\S+)$', browser.call('browser_snapshot', {})['text'], re.M).group(1)
+    browser.set_context_usage(0, 120000)
+    browser.set_provider_context_pressure(True)
+    assert names(browser.context_tools()) == {'work_checkpoint', 'work_store'}
+    browser.call('work_store', {'records': [{'key': 'seen', 'note': 'Observed item.', 'status': 'pending',
+                                             'evidence': [], 'fields': [{'name': 'item', 'value': 'observed item',
+                                                                         'source_id': source}]}]})
+    with pytest.raises(ValueError, match='only work_store and a sole work_checkpoint'):
+        browser.call('browser_snapshot', {})
+    assert [name for name, _ in browser.dispatches].count('browser_snapshot') == 2
+    assert browser.native_calls == [('browser_snapshot', {})]

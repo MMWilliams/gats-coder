@@ -184,9 +184,10 @@ def test_actor_json_bootstrap_planning_checkpoint_uses_existing_governor(tmp_pat
             if payload.get('format') == ROUTE_SCHEMA:
                 message = {'content': json.dumps({'intent': 'browser', 'task': '', 'needs_login': False})}
                 return {'message': message, 'prompt_eval_count': 300, 'eval_count': 30}
-            only_checkpoint = len(payload['format']['oneOf']) == 2 and any(
-                row.get('properties', {}).get('tool', {}).get('enum') == ['work_checkpoint']
-                for row in payload['format']['oneOf'])
+            # Provider recovery menu: work_checkpoint and work_store (+ task_finish), nothing else.
+            menu = {name for row in payload['format']['oneOf']
+                    for name in row.get('properties', {}).get('tool', {}).get('enum', ['task_finish'])}
+            only_checkpoint = 'work_checkpoint' in menu and menu <= {'work_checkpoint', 'work_store', 'task_finish'}
             if only_checkpoint:
                 assert payload['options']['num_predict'] == 2048
                 args = {'summary': 'My planning checkpoint.', 'next_step': 'Review available actions.'}

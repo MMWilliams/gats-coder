@@ -27,9 +27,10 @@ from pathlib import Path
 
 from .mcp import MCPServer
 from .browser_budget import (PreparedRequest, RequestBudget, ContextBudgetError,
-                             ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY)
+                             ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY,
+                             readback_cap)
 from .browser_work import WORK_TOOLS, WORK_TOOL_NAMES, WorkNotebook, WorkReferenceError, record_digest
-from .browser_context import compact_native_observations, retire_checkpoint
+from .browser_context import compact_native_observations, retire_checkpoint, retired_bytes
 from .browser_terminal import (LEGACY_PROTOCOL, TASK_FINISH_PROTOCOL, FINISH_TOOL_NAME,
                                SUMMARY_MAX_CHARS, TaskFinishBroker,
                                validate_completion_protocol, validate_finish_arguments)
@@ -1286,6 +1287,9 @@ class Browser:
         try:
             if name == 'work_checkpoint':
                 self.work.set_checkpoint_budget(getattr(self, '_work_context_limit', 120000))
+                cap = getattr(self, '_provider_readback_chars', None)
+                if cap is not None:
+                    self.work.cap_checkpoint_budget(cap)
             self._check_work_reference_contract(name, arguments)
             receipt = self.work.call(name, arguments)
         except WorkReferenceError as exc:
@@ -1356,6 +1360,7 @@ class Browser:
         self._context_pressure = False
         self._provider_context_pressure = False
         self._provider_checkpoint_sole = True
+        self._provider_readback_chars = None
         self._work_store_errors = 0
 
     def set_provider_context_pressure(self, pressure):
@@ -1364,6 +1369,12 @@ class Browser:
             raise ValueError('Provider context pressure must be boolean')
         self._context_managed = True
         self._provider_context_pressure = pressure
+
+    def set_provider_readback_cap(self, chars):
+        """Trusted provider-derived readback cap for the next checkpoint, or None."""
+        if chars is not None and (type(chars) is not int or chars < 0):
+            raise ValueError('Provider readback cap must be a nonnegative integer or None')
+        self._provider_readback_chars = chars
 
     def set_provider_recovery_batch(self, sole_checkpoint):
         """Bind whether the actual returned call group can retire this epoch."""
@@ -1392,11 +1403,11 @@ class Browser:
                                  + ' for the remaining retained inputs before browser actions '
                                  'or another write/checkpoint. No requested action executed.')
             return
-        if (getattr(self, '_provider_context_pressure', False)
+        if (getattr(self, '_provider_context_pressure', False) and name != 'work_store'
                 and (name != 'work_checkpoint'
                      or not getattr(self, '_provider_checkpoint_sole', True))):
-            raise ValueError('Provider context recovery requires a sole work_checkpoint call; '
-                             'no browser action or notebook write executed.')
+            raise ValueError('Provider context recovery allows only work_store and a sole work_checkpoint '
+                             'call; no browser action executed.')
         if name == 'work_store' and self._work_recovery_due():
             raise ValueError('Notebook recovery required after repeated invalid writes; no records changed. '
                              'Read work_source with a cited source_id before retrying work_store, or '
@@ -1729,13 +1740,15 @@ class Browser:
             tools = [tool for tool in self.tools if tool['function']['name'] in readers]
             return self._project_work_reference_tools(tools, catalog)
         tools = self.tools
-        if getattr(self, '_provider_context_pressure', False):
-            tools = [tool for tool in tools if tool['function']['name'] == 'work_checkpoint']
-        elif self._context_maintenance_due():
-            allowed = WORK_TOOL_NAMES
+        if self._context_maintenance_due():
+            allowed = ({'work_checkpoint', 'work_store'} if getattr(self, '_provider_context_pressure', False)
+                       else WORK_TOOL_NAMES)
             if self._work_recovery_due():
                 allowed = allowed - {'work_store'}
             tools = [tool for tool in tools if tool['function']['name'] in allowed]
+            if (getattr(self, '_provider_context_pressure', False)
+                    and not any(tool['function']['name'] == 'work_checkpoint' for tool in tools)):
+                tools = []  # a store cannot end provider recovery without a checkpoint after it
         if (getattr(self, '_context_managed', False)
                 and getattr(self, '_work_observations', 0) > 0
                 and not (getattr(self, '_work_checkpoint_ready', False)
@@ -2501,6 +2514,13 @@ class BrowserAgent:
             assess = getattr(self.model, 'context_assessment', None)
             if callable(assess):
                 assessment = assess(self.messages, tools, recovery=self._provider_recovery)
+                cap = getattr(self.browser, 'set_provider_readback_cap', None)
+                if callable(cap) and not self._provider_recovery:
+                    # Normal-mode reserves: the step after readback must be a normal one.
+                    page = max((len(json.dumps(message, ensure_ascii=False).encode('utf-8'))
+                                for message in self.messages if message.get('role') == 'tool'), default=0)
+                    cap(readback_cap(assessment.get('telemetry') or {},
+                                     retired_bytes=retired_bytes(self.messages), page_bytes=page))
                 if (assessment.get('state') in {'recovery', 'insufficient'}
                         and not self._provider_recovery):
                     pressure = getattr(self.browser, 'set_provider_context_pressure', None)

@@ -11,7 +11,9 @@ import re
 
 OUTPUT_RESERVE = 8192
 RECOVERY_TOKENS = 2048
-RECOVERY_ATTEMPTS = 2
+RECOVERY_ATTEMPTS = 3
+# Checkpoint call plus its receipt (summary, next step, retained pins).
+CHECKPOINT_TURN_BYTES = 4000
 CONSERVATIVE_POLICY = 'conservative-wire-v1'
 OLLAMA_GRAMMAR_POLICY = 'ollama-format-grammar-v1'
 
@@ -45,6 +47,11 @@ class PreparedRequest:
     prompt_segments: tuple[tuple[str, int], ...]
     grammar_bytes: int
     full_wire_bytes: int
+    fixed_indexes: frozenset = frozenset()
+
+    @property
+    def fixed_bytes(self):
+        return sum(size for index,(_,size) in enumerate(self.prompt_segments) if index in self.fixed_indexes)
 
     @property
     def payload(self):
@@ -92,7 +99,43 @@ class PreparedRequest:
                    provider, contract, mode, context, output,
                    len(_wire_json(relevant).encode('utf-8')), segments, protocol_id,
                    accounting_policy, len(_wire_json(prompt).encode('utf-8')), prompt_segments,
-                   grammar_bytes, len(json.dumps(payload).encode('utf-8')))
+                   grammar_bytes, len(json.dumps(payload).encode('utf-8')),
+                   # System messages and tool declarations: instructions and menu.
+                   frozenset(index for index,piece in enumerate(prompt_pieces)
+                             if index >= len(payload.get('messages', [])) or piece.get('role') == 'system'))
+
+
+def _added_bytes(anchor, prepared, *, fixed=False):
+    """Prompt bytes in segments the anchor request did not contain (only
+    instruction and menu segments when ``fixed``)."""
+    previous = Counter(key for key,_ in anchor.prompt_segments)
+    added = 0
+    for index,(key,size) in enumerate(prepared.prompt_segments):
+        if previous[key]: previous[key] -= 1
+        elif not fixed or index in prepared.fixed_indexes: added += size
+    return added
+
+
+def readback_cap(telemetry, *, retired_bytes, page_bytes):
+    """Readback characters the next checkpoint may retain, or None.
+
+    Predicts the prompt after retirement (current estimate minus retired bytes
+    at the measured marginal rate, plus the checkpoint turn) and leaves room for
+    one more page of ``page_bytes``, so the epoch after readback still admits a
+    normal step. None until a marginal rate is measured, or for telemetry from a
+    model without this budget.
+    """
+    try:
+        rate, marginal = telemetry['added_token_rate'], telemetry['marginal_token_rate']
+        free = (telemetry['context_limit'] - telemetry['uncertainty_tokens'] - telemetry['output_reserve']
+                - telemetry['recovery_reserve'] - telemetry['observation_reserve'])
+        estimate = telemetry['next_prompt_estimate']
+    except KeyError:
+        return None
+    if not marginal:
+        return None
+    base = estimate - math.floor(retired_bytes*marginal) + math.ceil(CHECKPOINT_TURN_BYTES*rate)
+    return max(0, math.floor((free-base)/rate) - page_bytes)
 
 
 def _uncertainty(estimate):
@@ -194,6 +237,8 @@ class RequestBudget:
         self.usage = None
         self.anchor = None
         self.ratios = {}
+        self.marginal = {}
+        self.fixed_rates = {}
         self.recovery_attempts = 0
         self.recovery_spent = 0
         self.recovery_measured = 0
@@ -216,17 +261,25 @@ class RequestBudget:
     def assess(self, prepared, *, recovery=False, in_flight=False):
         usage = self.usage
         current = bool(usage and usage.epoch == self.epoch and usage.provider_id == prepared.provider_id)
-        matching = bool(current and usage.prompt_tokens is not None and self.anchor
-                        and usage.contract_id == prepared.contract_id)
+        # Tools and messages are prompt segments, so a menu change is diffed
+        # like any other; the provider identity covers template and mode.
+        matching = bool(current and usage.prompt_tokens is not None and self.anchor)
         ratio = self.ratios.get(prepared.provider_id)
         if matching:
-            previous = Counter(key for key,_ in self.anchor.prompt_segments)
-            added = 0
-            for key,size in prepared.prompt_segments:
-                if previous[key]: previous[key] -= 1
-                else: added += size
-            estimate = usage.prompt_tokens + (usage.output_tokens or 0) + math.ceil(added*max(1.0, (ratio or 0)*1.2))
+            # A menu change re-adds instruction/menu text, which costs fewer
+            # tokens per byte than conversation: bill it at its own measured rate.
+            added = _added_bytes(self.anchor, prepared)
+            added_fixed = _added_bytes(self.anchor, prepared, fixed=True)
+            rate = self.added_rate(prepared.provider_id)
+            fixed_rate = self.fixed_rates.get(prepared.provider_id)
+            fixed_rate = min(rate, fixed_rate*1.2) if fixed_rate else rate
+            estimate = (usage.prompt_tokens + (usage.output_tokens or 0)
+                        + math.ceil((added-added_fixed)*rate + added_fixed*fixed_rate))
             quality = 'observed_anchor_plus_conservative_added_bytes'
+            if usage.contract_id != prepared.contract_id and ratio is not None:
+                # A menu change can replace a whole system message; never bill
+                # it above the whole-prompt calibrated estimate.
+                estimate = min(estimate, math.ceil(prepared.prompt_input_bytes*ratio*1.2)+512)
         elif ratio is not None:
             estimate = math.ceil(prepared.prompt_input_bytes*ratio*1.2)+512
             quality = 'calibrated_ratio_contract_or_epoch_changed'
@@ -273,9 +326,16 @@ class RequestBudget:
             'recovery_generated_tokens':self.recovery_measured if self.recovery_usage_known else None,
             'recovery_budget_charged_tokens':self.recovery_spent,
             'recovery_tokens_remaining':self.recovery_remaining, 'reason':reason,
+            'added_token_rate':self.added_rate(prepared.provider_id),
+            'marginal_token_rate':self.marginal.get(prepared.provider_id),
             'provider_rejection':self.rejection})
         self.last_assessment = result
         return result
+
+    def added_rate(self, provider_id):
+        """Tokens billed per newly added prompt byte: measured marginal cost plus 20%, else 1.0."""
+        marginal = self.marginal.get(provider_id)
+        return marginal*1.2 if marginal else 1.0
 
     def begin(self, prepared, *, recovery=False):
         result = self.assess(prepared, recovery=recovery)
@@ -288,12 +348,25 @@ class RequestBudget:
     def observe(self, prepared, response, *, recovery=False, enforce=True):
         prompt, output = response.get('prompt_eval_count'), response.get('eval_count')
         valid = type(prompt) is int and prompt >= 0 and type(output) is int and output >= 0
+        last = self.usage
         self.usage = ProviderUsage(prepared.request_id, prepared.provider_id, prepared.contract_id,
                                    prepared.mode, self.epoch, prepared.context_limit, prepared.output_limit,
                                    prompt if valid else None, output if valid else None,
                                    'provider_reported_actual' if valid else 'unknown_invalid_or_missing_counters')
         if valid:
-            self.ratios[prepared.provider_id] = max(self.ratios.get(prepared.provider_id, 0), prompt/max(1,prepared.prompt_input_bytes))
+            provider = prepared.provider_id
+            self.ratios[provider] = max(self.ratios.get(provider, 0), prompt/max(1,prepared.prompt_input_bytes))
+            # The first request is almost all instructions and menu; its ratio
+            # prices those segments when a later menu change adds them back.
+            if provider not in self.fixed_rates and prepared.fixed_bytes:
+                self.fixed_rates[provider] = prompt/prepared.prompt_input_bytes
+            if (last and self.anchor and last.epoch == self.epoch and last.provider_id == provider
+                    and last.prompt_tokens is not None):
+                added = _added_bytes(self.anchor, prepared)
+                # Small additions are dominated by per-message template tokens.
+                if added >= 1000:
+                    cost = (prompt - last.prompt_tokens - (last.output_tokens or 0))/added
+                    self.marginal[provider] = max(self.marginal.get(provider, 0), cost)
             self.anchor = prepared
         else:
             self.anchor = None

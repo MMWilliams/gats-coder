@@ -645,7 +645,7 @@ def test_saved_full_MCP_menu_with_terminal_protocol_keeps_normal_initial_admissi
     assert assessment['state'] == 'normal' and assessment['admitted'] is True
     telemetry = assessment['telemetry']
     assert telemetry['output_reserve'] == 8192 and telemetry['recovery_reserve'] == 2048
-    assert telemetry['context_limit'] == 32768 and telemetry['recovery_attempt_limit'] == 2
+    assert telemetry['context_limit'] == 32768 and telemetry['recovery_attempt_limit'] == 3
     assert telemetry['last_measured_prompt_tokens'] is None and telemetry['estimate_exact'] is False
     assert telemetry['next_prompt_estimate'] + telemetry['uncertainty_tokens'] + 8192 + 2048 <= 32768
     assert telemetry['grammar_bytes'] <= telemetry['grammar_resource_limit_bytes']
