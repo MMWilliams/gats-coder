@@ -386,3 +386,73 @@ def test_actual_unknown_recovery_usage_stops_before_checkpoint_dispatch(browser)
     assert len(requests) == 2 and browser.dispatches == [('browser_snapshot', {})], client.budget_telemetry()
     assert browser.work.checkpoint_references()['checkpoint_ids'] == []
     assert client.budget_telemetry()['assessment']['telemetry']['epoch'] == 0
+
+
+@pytest.mark.xfail(strict=True, reason='checkpoint/readback livelock, fix awaits a choice (small24, 2026-11-11)')
+@pytest.mark.parametrize('output_tokens,headroom', [(8192, 0), (2048, 2048)], ids=['probe', 'remote'])
+def test_greedy_retention_cannot_livelock_checkpoint_and_readback(browser, output_tokens, headroom):
+    # small24 (2026-11-11): a model that retains every source at a forced
+    # checkpoint must read them all back, which refills the context, so the
+    # next menu is the checkpoint again and no browser action ever runs.
+    # Page sizes are small24's snapshots and the filler tools give the
+    # prompt its 29-tool weight; token rates are small24's measured ones
+    # (0.22 per byte of instructions and tools, 0.35 per byte of conversation).
+    from ledger.browser import LocalOllama
+    PAGES = 6
+    browser.tools += [function_tool('browser_extra_%d' % i, 'Unused browser action. ' * 28, {}, [])
+                      for i in range(27)]
+    sizes = [10000, 4000, 4000, 4000, 4000, 4000]
+    served = []
+
+    def page(name, args):
+        index = len(served)
+        served.append(index)
+        head = ('### Page\n- Page URL: https://example.test/work?page=%d\n### Snapshot\n' % index)
+        line = '- listitem [ref=e%d]: person %d on page %d, contact detail\n'
+        body = ''.join(line % (i, i, index) for i in range(sizes[index] // 50))
+        return {'text': head + body}
+    browser._call = page
+
+    client = LocalOllama(thinking=False, output_tokens=output_tokens, context_headroom=headroom)
+    sources, dropped, events = {}, set(), []
+
+    def request(path, payload):
+        messages, tools = payload['messages'], {t['function']['name']: t for t in payload['tools']}
+        last = messages[-1]
+        found = re.search(r'^source_id: (\S+)$', str(last.get('content')), re.M)
+        if last['role'] == 'tool' and found and found.group(1) not in sources:
+            sources[found.group(1)] = len(last['content'])
+        fixed = len(json.dumps([messages[0], payload['tools']]).encode())
+        usage = {'prompt_eval_count': int(.22 * fixed + .35 * len(json.dumps(messages[1:]).encode())),
+                 'eval_count': 80}
+        pending = tools.get('work_source', {}).get('function', {}).get('parameters', {}).get('properties', {})
+        if 'browser_snapshot' in tools:
+            if len(served) == PAGES:
+                return {'message': {'content': 'Saw every page.'}, **usage}
+            events.append('S')
+            name, arguments = 'browser_snapshot', {}
+        elif 'enum' in pending.get('checkpoint_id', {}):
+            events.append('R')
+            name, arguments = 'work_source', {'source_id': pending['source_id']['enum'][0],
+                                             'checkpoint_id': pending['checkpoint_id']['enum'][0]}
+        else:
+            assert 'work_checkpoint' in tools, sorted(tools)
+            if ''.join(events).rstrip('R').endswith('C') and events[-1] == 'R':
+                events.append('LIVELOCK')
+                return {'message': {'content': 'No browser action was possible.'}, **usage}
+            if events[-1] == 'C' and str(last.get('content')).startswith('TOOL ERROR'):
+                # A greedy but responsive model: gives up its largest source when refused.
+                dropped.add(max((s for s in sources if s not in dropped), key=sources.get))
+            events.append('C')
+            name, arguments = 'work_checkpoint', {
+                'summary': 'Keeping every page I saw.', 'next_step': 'Open the next page.',
+                'source_ids': [s for s in sources if s not in dropped]}
+        return {'message': decision(name, arguments, identifier='call-%d' % len(events)), **usage}
+
+    client.request = request
+    actor = BrowserAgent(client, browser, max_tools=60, context_chars=400000)
+    answer = actor.ask('Read all six directory pages.')
+    trace = ' '.join(events)
+    assert 'LIVELOCK' not in events, trace
+    assert answer == 'Saw every page.' and not actor.exhausted, (trace, answer)
+    assert len(served) == PAGES, trace
