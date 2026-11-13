@@ -35,7 +35,8 @@ class MCPServer:
     PROTOCOL = "2025-06-18"
 
     def __init__(self, name: str, command: list[str], risk: str = "network",
-                 timeout: int = 20, call_timeout: int = 300):
+                 timeout: int = 20, call_timeout: int = 300, *, cwd=None,
+                 env=None):
         self.name = name
         self.risk = risk if risk in ("read", "write", "exec", "network",
                                      "irreversible") else "network"
@@ -53,15 +54,20 @@ class MCPServer:
         self._job = sandbox.popen(
             [str(c) for c in command], stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            text=True, encoding="utf-8", bufsize=1)
+            text=True, encoding="utf-8", bufsize=1, cwd=cwd, env=env)
         self._proc = self._job.proc
-        threading.Thread(target=self._read, daemon=True).start()
-        self._rpc("initialize", {
-            "protocolVersion": self.PROTOCOL,
-            "capabilities": {},
-            "clientInfo": {"name": "ledger", "version": "0"}})
-        self._notify("notifications/initialized", {})
-        listed = self._rpc("tools/list", {})
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        try:
+            self._rpc("initialize", {
+                "protocolVersion": self.PROTOCOL,
+                "capabilities": {},
+                "clientInfo": {"name": "ledger", "version": "0"}})
+            self._notify("notifications/initialized", {})
+            listed = self._rpc("tools/list", {})
+        except BaseException:
+            self.close()
+            raise
         self.tools = [MCPTool(t.get("name", "?"), t.get("description", ""),
                               t.get("inputSchema", {}))
                       for t in listed.get("tools", [])]
@@ -121,9 +127,7 @@ class MCPServer:
 
     # -- calls ---------------------------------------------------------------
     def call(self, tool: str, arguments: dict) -> str:
-        result = self._rpc("tools/call",
-                           {"name": tool, "arguments": arguments or {}},
-                           timeout=self._call_timeout)
+        result = self.call_result(tool, arguments)
         parts = [c.get("text", "") for c in result.get("content", [])
                  if c.get("type") == "text"]
         text = "\n".join(p for p in parts if p) or json.dumps(result)
@@ -131,12 +135,27 @@ class MCPServer:
             return f"TOOL ERROR: {text}"
         return text
 
+    def call_result(self, tool: str, arguments: dict) -> dict:
+        """Keep structured content and images for multimodal clients."""
+        return self._rpc("tools/call",
+                         {"name": tool, "arguments": arguments or {}},
+                         timeout=self._call_timeout)
+
     def close(self) -> None:
         try:
             self._proc.terminate()
         except OSError:
             pass
         self._job.close()
+        try:
+            self._proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        if self._proc.poll() is not None:
+            self._reader.join(timeout=1)
+            for stream in (self._proc.stdin, self._proc.stdout):
+                if stream is not None:
+                    stream.close()
 
 
 def load_servers(cfg: dict, on_error=None) -> dict[str, MCPServer]:

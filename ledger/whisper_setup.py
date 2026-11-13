@@ -26,9 +26,9 @@ HOME_DIR = Path.home() / ".ledger"
 WHISPER_DIR = HOME_DIR / "whisper"
 MODELS_DIR = WHISPER_DIR / "models"
 
-# ggml-base.en: ~148 MB, English-only, and comfortably fast enough on CPU
-# for push-to-talk. The larger models buy accuracy this use does not need.
-MODEL_NAME = "ggml-base.en.bin"
+# tiny.en is the small English push-to-talk default. Existing/configured models
+# remain usable; installing it does not replace the user's other weights.
+MODEL_NAME = "ggml-tiny.en.bin"
 MODEL_URL = ("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
              f"{MODEL_NAME}")
 
@@ -47,7 +47,7 @@ ASSETS = {
 # GGML files begin with this. Checked so a captive-portal HTML page or a
 # truncated transfer is rejected rather than stored and failed on later,
 # at the first thing someone says into a microphone.
-GGML_MAGIC = b"ggml"
+GGML_MAGIC = b"lmgg"  # little-endian uint32 0x67676d6c, as written upstream
 
 
 def model_path() -> Path:
@@ -56,7 +56,10 @@ def model_path() -> Path:
 
 def have_model() -> bool:
     p = model_path()
-    return p.is_file() and p.stat().st_size > 1_000_000
+    if not p.is_file() or p.stat().st_size <= 1_000_000:
+        return False
+    with p.open('rb') as source:
+        return source.read(4) == GGML_MAGIC
 
 
 def have_binary() -> bool:

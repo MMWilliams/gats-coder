@@ -13,6 +13,12 @@ from ledger import credentials, setup as deps
 @pytest.fixture()
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr("pathlib.Path.home", staticmethod(lambda: tmp_path))
+    # Other suites may already have imported setup before Path.home is patched.
+    # Keep download/install tests isolated from the user's actual local models.
+    from ledger import whisper_setup
+    monkeypatch.setattr(whisper_setup, 'HOME_DIR', tmp_path / '.ledger')
+    monkeypatch.setattr(whisper_setup, 'WHISPER_DIR', tmp_path / '.ledger' / 'whisper')
+    monkeypatch.setattr(whisper_setup, 'MODELS_DIR', tmp_path / '.ledger' / 'whisper' / 'models')
     for var in credentials.ENV_VAR.values():
         monkeypatch.delenv(var, raising=False)
     return tmp_path
@@ -256,7 +262,8 @@ def test_a_good_model_is_kept(home, monkeypatch):
 
     def fake_download(url, dest, echo=print):
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"ggml" + b"\0" * (1_000_001))
+        # Actual whisper.cpp GGML files store uint32 magic little-endian.
+        dest.write_bytes(b"lmgg" + b"\0" * (1_000_001))
         return True
 
     monkeypatch.setattr(w, "_download", fake_download)

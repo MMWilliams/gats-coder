@@ -61,6 +61,8 @@ def test_mcp_server_handshake_and_call(tmp_path):
         assert srv.call("echo", {"text": "hi"}) == "ECHO: hi"
     finally:
         srv.close()
+    assert srv._proc.stdin.closed and srv._proc.stdout.closed
+    assert not srv._reader.is_alive()
 
 
 def test_load_servers_skips_broken(tmp_path):

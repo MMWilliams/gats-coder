@@ -517,6 +517,8 @@ def test_the_chat_session_shares_one_provenance_with_its_episodes(
                     "the docs say hi"])
     monkeypatch.setattr(cli, "_backend",
                         lambda *a, **k: FakeBackend(lambda _: next(replies)))
+    # Keep this MCP/provenance test independent of the optional local router.
+    monkeypatch.setattr(cli, '_browser_session', lambda *args: None)
 
     seen, gates = {}, []
     real_runner, real_gate = cli._chat_runner, cli._gate_and_profile

@@ -2,8 +2,8 @@
 
 No new Python dependencies -- the same "shell out to a real tool" pattern
 the LLM backends use. ffmpeg records, whisper.cpp transcribes locally,
-piper speaks. Audio never leaves the machine unless a cloud backend is
-chosen on purpose, which matters for a tool whose pitch is local-first.
+piper speaks. Speech engines run locally; transcripts follow the normal
+request routing and the user's chosen chat/coding backend.
 
 Two rules the design is built around:
 
@@ -17,6 +17,7 @@ Two rules the design is built around:
 from __future__ import annotations
 
 import os
+import ipaddress
 import platform
 import re
 import shutil
@@ -24,6 +25,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit
+import urllib.request
 
 from . import ui
 
@@ -66,7 +70,13 @@ def find_whisper() -> tuple[str | None, str | None]:
     model = os.environ.get("LEDGER_WHISPER_MODEL")
     if not model:
         models = HOME_DIR / "whisper" / "models"
-        found = sorted(models.glob("ggml-*.bin")) if models.is_dir() else []
+        found = list(models.glob("ggml-*.bin")) if models.is_dir() else []
+        def rank(path):
+            for index, prefix in enumerate(('ggml-tiny.en', 'ggml-tiny', 'ggml-base.en', 'ggml-base')):
+                if path.name == prefix + '.bin' or path.name.startswith(prefix + '-'):
+                    return index, path.stat().st_size, path.name
+            return 10, path.stat().st_size, path.name
+        found.sort(key=rank)
         model = str(found[0]) if found else None
     return exe, model
 
@@ -198,21 +208,59 @@ class PiperTTS:
         if not self.player:
             raise RuntimeError("no audio player found (install ffmpeg)")
 
-    def speak(self, text: str) -> None:
-        if not text.strip():
-            return
-        tmp = Path(tempfile.gettempdir()) / f"ledger-say-{os.getpid()}.wav"
+    def synthesize(self, text: str, out_wav: Path) -> Path:
+        """Generate a local WAV without opening an audio device."""
+        import wave
+        out_wav = Path(out_wav)
+        if out_wav.exists():
+            raise ValueError('Speech output already exists; choose a new path')
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        process = subprocess.run([self.binary, '-m', self.model, '-f', str(out_wav)],
+                                 input=text, capture_output=True, text=True, timeout=120)
+        if process.returncode != 0 or not out_wav.is_file():
+            raise RuntimeError('Local speech synthesis failed')
         try:
-            subprocess.run([self.binary, "-m", self.model, "-f", str(tmp)],
-                           input=text, capture_output=True, text=True,
-                           timeout=120)
-            if tmp.is_file() and tmp.stat().st_size > 44:
-                subprocess.run([*self.player, str(tmp)],
-                               capture_output=True, timeout=300)
-        except (OSError, subprocess.SubprocessError):
-            pass          # a mute assistant beats a crashed one
-        finally:
-            tmp.unlink(missing_ok=True)
+            with wave.open(str(out_wav), 'rb') as audio:
+                if audio.getnframes() == 0:
+                    raise ValueError('Empty speech audio')
+        except (wave.Error, EOFError, ValueError) as exc:
+            raise RuntimeError('Local speech synthesis returned invalid audio') from exc
+        return out_wav
+
+    def speak(self, text: str):
+        if not text.strip():
+            return True
+        try:
+            with tempfile.TemporaryDirectory(prefix='ledger-say-') as folder:
+                tmp = self.synthesize(text, Path(folder) / 'speech.wav')
+                return subprocess.run([*self.player, str(tmp)],
+                                      capture_output=True, timeout=300).returncode == 0
+        except (OSError, subprocess.SubprocessError, RuntimeError, ValueError):
+            return False
+
+
+def _local_voice_url(value):
+    try:
+        parts = urlsplit(value)
+        host = '127.0.0.1' if parts.hostname == 'localhost' else parts.hostname
+        if (parts.scheme not in ('http', 'https') or not host
+                or not ipaddress.ip_address(host).is_loopback or parts.username is not None
+                or parts.password is not None or parts.path not in ('', '/')
+                or parts.query or parts.fragment or any(c.isspace() or ord(c) < 32 for c in value)):
+            raise ValueError()
+        port = parts.port
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError()
+        if ':' in host:
+            host = '[' + host + ']'
+        return parts.scheme + '://' + host + (':' + str(port) if port is not None else '')
+    except (TypeError, ValueError):
+        raise ValueError('Speech services must use a loopback HTTP(S) origin without credentials') from None
+
+
+class _NoSpeechRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, newurl):
+        raise ValueError('Speech service redirects are disabled')
 
 
 class VoiceForgeTTS:
@@ -239,8 +287,8 @@ class VoiceForgeTTS:
     id = "voiceforge"
 
     def __init__(self, url: str | None = None, voice: str | None = None):
-        self.url = (url or os.environ.get("LEDGER_VOICEFORGE_URL")
-                    or "http://127.0.0.1:8124").rstrip("/")
+        self.url = _local_voice_url(url or os.environ.get("LEDGER_VOICEFORGE_URL")
+                                    or "http://127.0.0.1:8124")
         self.voice = voice or os.environ.get("LEDGER_VOICEFORGE_VOICE")
         self.player = find_player()
         if not self.player:
@@ -254,15 +302,15 @@ class VoiceForgeTTS:
         import json as _json
         import urllib.request
         try:
-            with urllib.request.urlopen(self.url + path, timeout=timeout) as r:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoSpeechRedirect()).open(self.url + path, timeout=timeout) as r:
                 return _json.loads(r.read().decode("utf-8"))
         except Exception as exc:                      # noqa: BLE001
             raise RuntimeError(
                 f"voiceforge daemon not reachable at {self.url}: {exc}") from exc
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str):
         if not text.strip():
-            return
+            return True
         import json as _json
         import urllib.request
         payload = {"text": text}
@@ -274,14 +322,16 @@ class VoiceForgeTTS:
                 self.url + "/speak",
                 data=_json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoSpeechRedirect()).open(request, timeout=120) as response:
                 audio = response.read()
             if len(audio) > 44:
                 tmp.write_bytes(audio)
-                subprocess.run([*self.player, str(tmp)],
-                               capture_output=True, timeout=300)
+                played = subprocess.run([*self.player, str(tmp)],
+                                        capture_output=True, timeout=300)
+                return getattr(played, 'returncode', 0) == 0
+            return False
         except (OSError, subprocess.SubprocessError, ValueError):
-            pass          # a mute assistant beats a crashed one
+            return False
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -296,18 +346,19 @@ class SapiTTS:
             raise RuntimeError("SAPI is Windows-only")
         self.powershell = shutil.which("powershell") or "powershell"
 
-    def speak(self, text: str) -> None:
+    def speak(self, text: str) -> bool:
         if not text.strip():
-            return
+            return True
         safe = text.replace("'", "''")
         script = ("Add-Type -AssemblyName System.Speech; "
                   "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                   "$s.Speak('" + safe + "')")
         try:
-            subprocess.run([self.powershell, "-NoProfile", "-Command", script],
-                           capture_output=True, timeout=300)
+            process = subprocess.run([self.powershell, "-NoProfile", "-Command", script],
+                                     capture_output=True, timeout=300)
+            return process.returncode == 0
         except (OSError, subprocess.SubprocessError):
-            pass
+            return False
 
 
 class NullTTS:
@@ -478,6 +529,160 @@ class VoiceSession:
                 self.tts.speak(summary)
             except KeyboardInterrupt:
                 pass
+
+
+class VoiceControls:
+    """Session-scoped, independent local input and final-response speech.
+
+    Constructing this controller does not open a device, load a model or contact
+    a speech service. Only the user-enabled direction creates its dependencies.
+    All prompts requesting a decision remain on the typed input path.
+    """
+    def __init__(self, *, input_factory=None, tts_factory=None):
+        self._input_factory = input_factory or (lambda: VoiceSession(
+            WhisperCppSTT(), NullTTS(), Recorder(), speak_replies=False))
+        self._tts_factory = tts_factory or (lambda: resolve_tts('auto'))
+        self._input_session = None
+        self._tts = None
+        self._input = input
+        self._output = print
+        self._redact = lambda text: text
+        self.input_enabled = False
+        self.responses_enabled = False
+
+    def bind(self, input_fn, output_fn, *, redact=None):
+        self._input, self._output = input_fn, output_fn
+        if redact is not None:
+            self._redact = redact
+        if self._input_session is not None:
+            self._bind_input_session()
+
+    def _safe_output(self, text):
+        self._output(self._redact(str(text)))
+
+    def _bind_input_session(self):
+        # Keep one typed input path, including the existing line editor/history
+        # protection. The voice session may consult it but never recurse into us.
+        self._input_session.editor = SimpleNamespace(read=self._input)
+        self._input_session.output = self._safe_output
+        self._input_session.speak_replies = False
+
+    def attach(self, session, *, input_enabled=True, responses_enabled=True):
+        """Adapt the existing --voice startup without speaking output twice."""
+        self._input_session = session
+        self._tts = session.tts
+        self.input_enabled = bool(input_enabled)
+        self.responses_enabled = bool(responses_enabled)
+        self._bind_input_session()
+
+    def _enable_input(self):
+        if self._input_session is None:
+            self._input_session = self._input_factory()
+        self._bind_input_session()
+        self._input_session.listening = True
+        self.input_enabled = True
+
+    def _enable_responses(self):
+        if self._tts is None:
+            self._tts = self._tts_factory()
+        if getattr(self._tts, 'id', None) == 'off':
+            raise RuntimeError('no local text-to-speech engine is available')
+        self.responses_enabled = True
+
+    def status(self):
+        ear = getattr(getattr(self._input_session, 'stt', None), 'id', '')
+        mouth = getattr(self._tts, 'id', '')
+        return ('Voice input: ' + ('on' if self.input_enabled else 'off')
+                + (f' ({ear})' if self.input_enabled and ear else '')
+                + '; voice responses: ' + ('on' if self.responses_enabled else 'off')
+                + (f' ({mouth})' if self.responses_enabled and mouth else '') + '.')
+
+    def command(self, line):
+        parts = str(line).split()
+        if not parts or parts[0].lower() not in {'/voice-input', '/voice-response'}:
+            return None
+        name = parts[0].lower()
+        if len(parts) > 2 or len(parts) == 2 and parts[1].lower() not in {'on', 'off', 'status'}:
+            return f'usage: {name} [on|off|status]'
+        mode = parts[1].lower() if len(parts) == 2 else None
+        if mode == 'status':
+            return self.status()
+        is_input = name == '/voice-input'
+        enabled = self.input_enabled if is_input else self.responses_enabled
+        requested = not enabled if mode is None else mode == 'on'
+        if requested:
+            try:
+                self._enable_input() if is_input else self._enable_responses()
+            except Exception as exc:
+                if is_input:
+                    self.input_enabled = False
+                else:
+                    self.responses_enabled = False
+                direction = 'input' if is_input else 'responses'
+                return f'Voice {direction} unavailable: {self._redact(str(exc))}. Typing remains available.'
+        elif is_input:
+            self.input_enabled = False
+            if self._input_session is not None:
+                self._input_session.listening = False
+        else:
+            self.responses_enabled = False
+        return self.status()
+
+    def read(self, prompt='> '):
+        # Gates and other questions cannot be answered by a possibly mistaken
+        # transcript. Hidden credentials never enter this input/output adapter.
+        if prompt and prompt.strip() and prompt.strip() not in ('>', '\u276f'):
+            return self._input(prompt)
+        if self.input_enabled:
+            try:
+                value = self._input_session.read(prompt)
+                if not getattr(self._input_session, 'listening', True):
+                    self.input_enabled = False
+                return value
+            except (EOFError, KeyboardInterrupt):
+                raise
+            except Exception:
+                self.input_enabled = False
+                self._safe_output('Voice input failed; continuing with typing.')
+        return self._input(prompt)
+
+    def on_completion(self, kind, status, text):
+        """Speak task-end facts; this never grades or changes task state."""
+        if not self.responses_enabled:
+            return
+        summary = spoken_summary(self._redact(str(text)))
+        prefixes = {
+            ('browser', 'returned'): 'Browser run returned. Ledger reports: ',
+            ('browser', 'error'): 'Browser run failed: ',
+            ('browser', 'cancelled'): 'Browser run was cancelled. ',
+            ('change', 'passed'): 'Change task passed its checks. ',
+            ('change', 'failed'): 'Change task failed its checks. ',
+            ('change', 'error'): 'Change task stopped with an error. ',
+            ('change', 'cancelled'): 'Change task was cancelled. ',
+            ('chat', 'error'): 'The answer failed: ',
+            ('chat', 'cancelled'): 'The answer was cancelled. ',
+        }
+        prefix = prefixes.get((kind, status), '')
+        if not prefix and not summary:
+            return
+        try:
+            if self._tts.speak((prefix + summary)[:340]) is False:
+                raise RuntimeError('speech output unavailable')
+        except KeyboardInterrupt:
+            return
+        except Exception:
+            self.responses_enabled = False
+            self._safe_output('Voice response failed; continuing with text.')
+
+    def close(self):
+        self.input_enabled = self.responses_enabled = False
+        for component in (self._input_session, self._tts):
+            close = getattr(component, 'close', None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
 
 
 def diagnostics() -> list[tuple[str, str, bool]]:

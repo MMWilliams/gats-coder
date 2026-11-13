@@ -24,6 +24,9 @@ def project(tmp_path, monkeypatch):
 
 
 def _model(monkeypatch, seen):
+    # Existing session tests isolate the optional local browser dependency;
+    # browser startup/routing has separate production-controller checks.
+    monkeypatch.setattr(cli, '_browser_session', lambda *args: None)
     def answer(prompt):
         seen.append(prompt)
         return f"answer {len(seen)}"

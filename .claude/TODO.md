@@ -1037,3 +1037,457 @@ eurips-verifies\ledger_verify2026.tex`.
 - [x] Backup PDF sent to Mark 10-22 (llm-day-msft-nyc-maureese-williams.pdf). No live demo (reese, 10-22).
 - [ ] reese picks which deck to present: index.html or alt.html (`python3 talk/deck/build.py alt.html`).
 - [ ] Rehearse to time (25 min) with the speaker notes (N key).
+
+Handoff rollover, 2026-11-02: the previous talk handoff was replaced by the
+active local-browser task. Latest talk state was `talk/deck/index.html`, 19
+main slides, PDF v15 and cheat sheet v6. Lasting open items from that handoff:
+rehearse from `talk/SCRIPT.md` with a timer; sync the hand-maintained essay if
+the deck changes; decide whether to use the researched Sydney/AlphaProof/
+AlphaEvolve examples. No talk files were changed by the browser work.
+
+## Browser work, 2026-11-02
+
+- [ ] Public website to spreadsheet: all 20 full book titles/60 cells must
+  match independent extraction and sorting before creating the XLSX. Earlier
+  model attempts failed; no verified workbook exists. Former handoff preserved
+  in `docs/browser-spreadsheet-state.md`; evidence in `docs/browser-verification.md`.
+- [x] Ten speed-chess games audited: four checkmate wins, five clock losses,
+  one threefold draw. See `docs/speed-chess-verification.md`.
+- [x] Full fast 9x9 Go audited: 130 plies, 65 model actions, two-pass ending,
+  lost W+59.5 in143.6s. See `docs/speed-go-verification.md`.
+- [ ] Broaden browser lab after reliable model runs: true cross-round memory,
+  changing instructions, approvals, unavailable stock, paginated exports,
+  invoice reconciliation, retries without duplicates. Current reliability work
+  remains open. Reese subsequently authorized fixing the failures and
+  relaunching. Current work is recorded in `.claude/HANDOFF.md` and
+  `docs/browser-lab-reliability.md`.
+- [x] Frozen unassisted benchmark: six fresh cases, one prompt, no intervention
+  or grade feedback. One saved-data pass with 18 repeated confirmations; no
+  successful self-terminated task. See `docs/browser-lab-unassisted.md` and
+  `C:\Users\reese\outputs\ledger-browser-lab-unassisted-20261102-01`.
+- [ ] Browser reliability remains unsolved: field accuracy, recipient selection,
+  applying updates, retaining source facts, duplicate messages and termination.
+  Prior assisted runs are under `%USERPROFILE%\.ledger\browser-lab\runs`;
+  the previous handoff is archived in `docs/browser-lab-assisted-state.md`.
+  The old server/worker are no longer running. Reliability work uses separate
+  guarded-run evidence; preserve the frozen unassisted benchmark unchanged.
+- [x] Accurate local-memory software: exact source revisions/citations,
+  site/task/contact isolation, historical recall, explicit conflicts/corrections,
+  and separate task checkpoints. Current scoped software suite:385 passed.
+- [ ] Remaining browser acceptance: guarded suite02 passed4/6 (intake,lookup,
+  routing,memory); correction omitted three planned edits and appointment never
+  submitted. No mid-run help, original grader retained. Detailed current task
+  and next fixes are in HANDOFF; evidence in docs/browser-memory-verification.md.
+- [ ] Exact model extraction: actual reopened-store probe remembered/recalled
+  two facts with correct scope/citation, but included sentence punctuation in
+  the address. Preserve failed probe; improve field-boundary handling without
+  trimming meaningful punctuation or weakening the grader.
+- [ ] Saved-but-unsent mutation recovery needs fresh UI revalidation; historical
+  checkpoints currently block duplicate work but do not authorize a new write.
+- [x] Guarded submission readiness: non-mutating diagnostics, submit suppression
+  for invalid draft, explicit recovery/ready context;194 focused checks passed.
+- [x] Strict single-prompt runner uses actual Ledger BrowserAgent and individual
+  UI/memory tools, with frozen hashes/raw model calls/post-run independent audits.
+- [ ] Strict autonomy remains failed: three trials/nine attempts yielded zero
+  clean completions. Fullsix3saved-data passes, revised-prompt pair1, observer
+  intake1. Duplicates, false completion, wrong recipients and stopping failures
+  remain. See docs/browser-prompt-only-verification.md and current HANDOFF.
+- [ ] Shared extraction guidance/span metadata did not solve extra address
+  punctuation in actual memoryprobe02. Storage/retrieval stays exact; semantic
+  extraction remains unverified. Do not strip punctuation globally or alter grade.
+- [ ] Strict observer flag validation_message_visible means :user-invalid,
+  not literal popup visibility. Correct naming in a separately verified revision.
+- [x] Renamed that observer flag validation_user_invalid; state semantics unchanged.
+- [x] Provider transport repaired: full model state, correct tool roles, effective
+  Qwen3.5 Jinja thinking replay, no silent truncation, latest actual UI retained.
+  Tiny independent native/JSON diagnostic passes; source/renderer proofs saved.
+- [x] Durable candidate/explicit memory commits and separate unverified task notes;
+  model/profile selection exposed; final scoped software checks571passed.
+- [ ] Strict end-to-end still failed after transport/API repairs:15attempts total,
+  zero clean. Some original intakes saved/replied once and committed9facts but
+  exhausted context; nonthinking and installed8B alternatives also failed.
+- [ ] Exact native memory extraction still failed in4profiles (including typed
+  caller requirements). Storage/retrieval/provenance stay exact; model-selected
+  boundaries remain wrong.8B store emitted no action; its later source-only
+  retrieval success must not be called remembered-fact success.
+- [ ] Pending user definition of no help: normal Ledger planning/safeguards vs
+  raw model/basic tools. Normal-worker intake component09passed without human
+  intervention, using built-in helpers/software completion. Fresh full18 now
+  passes5/6; correction fails. This is separate from raw-model acceptance.
+- [x] Final continuation source checks:571passed in59.75s. New CLI profile/model
+  choices are fixed before inference and recorded; local GGUF-only checks remain.
+- [ ] Installed8B raw intake10 also failed (no form; fabricated ID). Native memory
+  8B04 stored no facts; it later extracted exact values from automatic sources.
+  Do not count this as successful store-and-recall. No model downloads performed.
+- [x] Strict JSON action contracts: disjoint per-tool parameter schemas and
+  fail-closed decoding; explicit fixed --json-tools profiles and transport audit.
+  Scoped635 tests passed; actual32 MCP tools compile. Unsupported regex fails
+  explicitly. See docs/browser-json-contract-verification.md.
+- [ ] JSON model capability still unreliable:8B memory05 passed exact store and
+  recall, but two predeclared holdouts failed (punctuation/unrequested write).
+  Browser JSON11/12/13 all failed; strict total18attempts, zero clean.
+- [ ] Intermittent real-browser duplicate-message evidence check: one scoped
+  gate had634pass/1fail (second identical message absent), unchanged isolated
+  test and full635rerun passed. Reproduce before changing UI or weakening checks.
+- [x] JSON history replay: exact known JSON-origin tool/final content restored
+  only on JSON wire; native calls unchanged; metadata stripped; integrity guards.
+  Ignored duplicate Jinja reasoning removed only from history budget estimate.
+  Final scoped671checks pass. See docs/browser-json-replay-verification.md.
+- [ ] Strict autonomy: fresh14/cohort15-17 remain failed clean completion,
+  total22attempts/0clean.17 saved/replied correctly but hit8192output cap while
+  trying to store UI receipts as incoming customer facts. No automatic unwrapping,
+  grader stopping or mutation repair was counted as success.
+- [ ] Normal worker correction: full18 passes5/6 (all except correction).
+  Improve reply_fields validation with invalid/available candidate field labels;
+  retain rejection, original candidate and model choice. Exact next steps and
+  prior evidence are archived in
+  `docs/browser-lab-correction-handoff-20261103.md`; this task was deferred for
+  the user's image capability request. Earlier HANDOFF references in this
+  backlog describe that historical correction/memory work.
+- [ ] Typed receipt memory (design only): immutable visible receipt citations,
+  explicit model proposal/review/commit/recall, separate record/task/origin scope.
+  Keep customer-source tools unchanged; no automatic chat-contact assignment,
+  rerouting, fact creation or completion. Real UI receipts were invalidly offered
+  against incoming source1 in raw16/17; optional quotation fixes0of24 run16 errors.
+- [ ] Cross-task/restart memory acceptance: normal full18 memory website pass
+  stores1exact source paragraph but never explicitly recalls it; same-session
+  source text remains available. Do not relabel it independent retrieval proof.
+- [x] User-requested image baseline tested with unchanged browser tools:
+  real Commons acquisition then separate-process offline retrieval.0of3image
+  files/names/indexes persisted,0retrieved; context/tool limits, blocked file URLs.
+  Output ledger-image-baseline-20261103-01; independent audit/source hashes pass.
+- [x] Durable image save + model-chosen descriptive names/source index and
+  local search/open implemented. Frozen NASA trial05 downloaded and reopened
+  3/3 images, then a fresh offline process found/opened all3 with real finals
+  in both phases, one prompt each and no live help. Final scoped767 checks pass.
+  See `docs/browser-image-library-verification.md`; preserve baseline/02/03/04
+  failures. This verifies the selected site-served variants, not full resolution,
+  universal site support or general semantic search.
+- [x] Provided-credential browser login: hidden local prompts, session-only
+  exact-origin credentials, private field filling and UI-only credential mode.
+  Frozen local9B trial02 signed in and reported protected data with one prompt
+  and no intervention in14.26s; independent audit passed. Final affected196
+  checks pass with warnings treated as errors. See
+  `docs/browser-login-verification.md` for scope and privacy limitations;
+  third-party SSO/MFA/CAPTCHA and credential-session exports are not supported.
+- [x] Natural browser tasks in normal Ledger chat: bare launch, local routing,
+  persistent browser follow-ups and automatic hidden credential intake. Browser
+  content stays outside the configured coding backend/journal; provenance
+  survives resume without authentication. Native reference fill replaced the
+  CSS-only mismatch found in failed chat01. Fresh frozen chat02 completed login
+  and same-browser reread with two predeclared prompts, two genuine finals,
+  zero live intervention/errors and one private intake in19.03s. Seven route
+  holdouts pass. Final affected367 +overlapping69 login/controller checks pass;
+  broader1110 gate supplies unchanged regression evidence. See
+  `docs/browser-chat-verification.md`; preserve both actual attempts.
+
+
+## Progressive outreach lab (2026-11-03)
+
+- [x] Named 6/12/30/100-person directory presets with company/role/region, duplicate
+  listings, same-name/plus-email identities, up to 25 chat-only contacts and 25 earlier
+  messages per thread, 20-message history pagination and stale-response safety.
+  Backend/original-six fixtures preserved; 575 lab checks passed with -Werror.
+- [x] Generic native-reference field-name/type validation rejects whole contradictory
+  fill batches before mutation; CSS target semantics unchanged. 316 affected runtime
+  checks passed. This validates metadata, not the model's semantic intent.
+- [x] Legacy Memory SQLite connections now close on success/error with transactions
+  preserved; 7 real closure/rollback regressions failed before and pass after.
+- [x] Prompt-only six-person retry02 independently passed 6/6 in 94.13s, 51 tools,
+  genuine final, 20 archived matching hashes. Normal hidden input supplied the public
+  fixture account once; no live coaching, recipient selection or grader feedback.
+  Preserve failed01 (1/6 clean) and all original artifacts.
+- [x] Expanded live lab runs at http://127.0.0.1:8878/ with copied data retaining
+  eight old rounds; Small (12 people) currently selected. Original port 8877 server remains intact
+  after automatic review rejected its restart command. Visible browser opening
+  was unavailable because the computer-use native pipe could not connect.
+- [ ] Larger autonomous acceptance FAILED: small03 completed 8/12 clean; one target
+  received 3 greetings and three received none.71 tools/72 actor calls, 156.42s, no final.
+  Last response filled 32,768 context tokens (32,078 prompt + 690 generated). No wrong
+  text or chat-only recipients; duplicates were explicit model send decisions.
+  Preserve03/audit; 30/100 evidence is backend/UI capacity, not autonomous completion.
+- [x] Generic sourced WorkNotebook, explicit checkpoints, historical UI compaction
+  and maintenance tool admission implemented and regression-tested. No automatic
+  target extraction, recipient progress, duplicate suppression or grader stopping.
+- [ ] New actual trials still fail: small04 4/12 clean; small05 0/12 with 17 invalid
+  notebook writes, no checkpoint or final. Some copied historical quotes no longer
+  match immutable raw sources after ref compaction; other quotes are invented or
+  wrong-page. Representation/provenance and generic validation recovery were
+  subsequently repaired and tested in06/07below. Preserve failures and exact graders.
+  Detailed prior handoff: docs/browser-hard-task-handoff-20261104.md; current
+  next step is in .claude/HANDOFF.md. Source must be frozen anew after voice changes.
+- [x] Historical/raw citation mismatch repaired with one versioned canonical view,
+  exact model-literal field citations and located errors. Managed repeated writes
+  require evidence retrieval; one close attempt per maintenance phase prevents
+  the admitted no-op close loop found in actual06. Final93+183software checks pass.
+- [ ] Autonomous acceptance still FAILED: actual06 0/12 with148close calls;
+  quota-fixed07 10/12clean, one missing+one duplicate and a false completion claim.
+  Actual07 used12prose-only checkpoints, zero structured store/read/source calls.
+  Exact audits and frozen sources retained. Checkpoint thinking retirement and
+  explicit model-selected sourced record/readback are now implemented below;
+  fresh08stillfailed and09remains pending. Only after passing small advance30/100.
+  Never auto-select contacts/status/dedup.
+  See docs/browser-evidence-recovery-verification.md and current HANDOFF.
+- [x] Explicit model-selected checkpoint records, exact revision/hash pins,
+  historical readback and retirement of only checkpoint-phase thinking. Current
+  notebook/context/browser integration gate passes140checks with -Werror,
+  including work-only memory maintenance after actual08. No automatic contact,
+  fact, progress or completion selection. See
+  `docs/browser-checkpoint-records-verification.md`.
+- [x] Work-only maintenance tested in freshSMALL09from frozen04 after actual08's
+ 147credential-list calls and0/12failure. All browser tools, including close and
+  credentials, were paused correctly; pending readback admits onlyread/source.
+ 160histories/actions and111frozen files independently audited. This proves the
+  phase restriction, not autonomous task success;09failed as recorded next.
+- [ ] SMALL09 subsequently failed0/12on frozen04: three valid cited stores,
+ 146failed reads confusing scope with checkpoint_id, zero checkpoints or final.
+  The phase rule worked, but recovery failed. Independently audit09, then design
+  typed public checkpoint references and explicit deterministic-error recovery
+  before another new snapshot/trial. No aliases, automatic checkpoints or chosen
+  task facts; preserve09unchanged. See checkpoint verification doc.
+- [x] Public checkpoint references and recovery contracts: scoped paged IDs,
+  caller-owned native/JSON schema narrowing, pinned readback, stable selected
+  pages across peer writes and bounded repeated invalid-reference handling.
+ 443affected checks passed;117capability regressions passed afterward. Installed
+  Ledger imports this repository. See `docs/browser-work-references-verification.md`.
+- [ ] SMALL10 on frozen05 still failed0/12:85dispatches/87actorrequests, three
+  invalid stores of joined email lists, one source read, then77successful empty
+  catalogue reads. NativeHTTP500thenJSONfallbackHTTP400ended inference; detailed
+  server causes were not retained. No checkpoint/archive/chat/login/final.
+  Preserve10and audit; next improve generic multi-value data storage/extraction
+  and stalled-task recovery rather than adding another per-tool quota. Keep
+  per-value provenance, reject fabricated/CSV-joined literal quotes, no automatic
+  roster/recipient/status selection. Capture bounded future HTTP error details
+  in operator-only logs before another new freeze; never guess old causes.
+  Investigate explicit model-selected per-value collections or durable source/
+  artifact checkpoints so input preservation does not depend on manually joining
+  facts into one literal string. Preserve exact provenance, bounded retrieval,
+  privacy and independent outcome checks; no prose-only forgetting or task-specific
+  extraction helpers. Neither alternative is implemented yet.
+  The next source-checkpoint regression/contract is planned in
+  `docs/browser-source-checkpoint-plan.md`; raw source retention must be an
+  explicit model choice with scoped hashes and bounded readback. SMALL10audit
+  SHA2568e0215a682d3e35987474aaa0616f340ae7ff668277ade9ac36d1a572eed5183.
+- [x] Explicit model-selected raw-source checkpoints, host half-context budgets,
+  full pinned-source readback, exact retirement matching and cache/archive
+  integrity across record reads/writes.671final browser/protocol/capability checks
+  pass; independent review fixed9cache-corruption regressions. Bounded redacted
+  operator-only HTTP diagnostics preserve legacy model/public errors and fallback.
+  See source controller/backend and HTTP verification docs.
+- [ ] SMALL11stillfailed0/12on frozen06:29dispatches/30actorrequests,19successful
+  notebook writes but no checkpoint/login/messages/final. Source preservation was
+  available but never chosen; intended click operations became unverified stored
+  action claims. New HTTP500body confirms runner stopped; inner endpoint timeout
+  corroborates unavailability, not a specific crash/resource cause. Independent
+  audit preserved all42artifacts with no sidecars. Next controlled experiment:
+  compare the supported non-thinking actor profile on the SAME full12-person task,
+  pinned model/tools/budget, no live help or private grader feedback. Inspect the
+  installed template/history contracts first; record all actual profile differences,
+  no universal conclusion from one trial. Keep larger30/100runs deferred.
+- [x] Normal Ledger chat now accepts optional browser.actor_thinking (strict
+  bool/None), with a separate optional router factory and explicit collector roles.
+  Default behavior, router, task, tools and grading preserved.102changed/collector
+  checks pass,154unaffected compatibility checks pass, independent18case review
+  clear. Current Ledger non-thinking profile changes actor think plus temperature/
+  top-p; it is not a claim of matching every upstream Qwen recommendation. See
+  browser-actor-profile verification/preflight docs.
+- [ ] SMALL12non-thinking profile stillfailed0/12on frozen07:59dispatches/60actor
+  calls,47work_store attempts and no checkpoint/final. HTTP400now proves request
+ 32951tokens exceeded32768. Fix provider-aware token budgeting and explicit
+  checkpoint recovery; the120kcharacter guard is insufficient. Preserve this
+  failed run/audit and avoid inferring general profile superiority from one trial.
+- [x] Provider-aware admission and bounded model-authored checkpoint recovery
+  implemented after SMALL12. Prepared payloads preserve wire order; actual token
+  counters stay separate from uncertain estimates. Recovery has two admitted
+  attempts/2048 output-token allowance; unknown usage stops dispatch. Dynamic
+  checkpoint selection, pinned readback and explicit /clear are covered. Provider
+  28 focused checks and controller235 checks pass; final assembled519 checks pass.
+- [x] Fix reader-kind admission exposed by SMALL13's85 empty work_read calls:
+  source-only pins now offer/execute work_source; record-only work_read; mixed
+  phases narrow with remaining pins. Caller restrictions and stale direct-call
+  rejection preserved.299 affected/534 full checks pass; SMALL15 used source reads.
+- [x] Fix missing checkpoint namespace exposed by SMALL15's6 unpinned full reads.
+  Pending source reads now require an explicit current checkpoint and remaining
+  selected source ID; raw default remains implicit only for omitted view.
+  328 affected/563 full checks pass; SMALL16 credited one10161-character source.
+- [ ] Complete the full12-person workflow. Native SMALL16 repeated40 requests
+  for a completed source; JSON SMALL17/18 stopped before any tool call. All failed
+  cohorts and independent evidence remain preserved; no30/100 advancement. The
+  JSON trials do not yet exercise the stale-source selection hypothesis.
+- [x] Add and test explicit opt-in browser.actor_json_tools in ordinary chat and
+  --actor-json-tools in the collector. Strict booleans, native default, separate
+  router and raw model authorship preserved. Fail-first regressions and598 final
+  checks pass. Runtime12/SMALL17 retained:0/12; initial full menu was conservatively
+  refused, then the checkpoint/answer-only response was a future plan with no tools.
+- [x] Correct Ollama output-grammar double-counting without changing wire payload,
+  context/output/recovery budgets or task. Explicit provider policy separates
+  prompt bytes from output format; unknown callers stay conservative, full request
+  seals and a separate grammar-resource bound remain.275 affected/614 assembled
+  checks pass. Runtime13/SMALL18 admitted the full28-tool JSON menu as intended.
+- [x] Implement browser `task_finish-v1` as an explicit opt-in after fail-first
+  checks. JSON omits the open-ended answer arm; native/JSON validate exact status
+  and a nonblank summary of at most 1024 characters. Own broker receipts preserve
+  original calls/arguments; mixed action/finish batches have no effects. Existing
+  budgets, deadlines, credential redaction and required-reader boundaries remain.
+  Cleanup retains actual rejected receipts without persisting private browser
+  state. Component gates: 56 broker, 74 focused/452 affected core, 229 profile
+  checks pass; these counts overlap. Final assembled gate: 1076 passed, no
+  failures/errors/skips,115 runtime and36 test-input hashes unchanged. Evidence:
+  outputs/ledger-terminal-agent-20261104-01/gate-after-v2.json under the user home.
+  See browser-terminal verification reports.
+- [x] Run one fresh unassisted full12-person SMALL19 on frozen runtime14 (115files),
+  same model/task/site/sampler/limits, explicit task_finish-v1. It failed0/12 in
+  57.822seconds: all4 directory pages visited and sign-in accepted, then89 empty
+  reads of never-written emails-collected; no named records, chats or sends.
+  Final101st raw choice was validJSON checkpoint missing summary/next_step and
+  rejected before dispatch; first100 choices match100 dispatch attempts. No
+  task_finish decision or assistant final. One prompt/no live help, one post-stop
+  grade. Independent audit complete:104 evidence checks,43 original files and3
+  subdirectory mtimes preserved, only audit added/no sidecars. AuditSHA256
+  8c05ad73df9663dfd5a2bd84fc217f9cf13a3c7cacad7b549882ec43ce7376e1.
+  Eight raw UI sources retained; no named records written. Task usage1,582,360
+  provider-reported tokens including repeated context; readiness21 separate.
+  All old trials remain unchanged; no general reliability claim from this case.
+- [ ] Diagnose SMALL19's repeated empty reads during ordinary context maintenance.
+  work_store and work_source were offered; no checkpoint/pending-source readback
+  existed. Add a reproducible no-progress recovery check against unchanged state;
+  keep facts/keys/actions model-authored. No automatic storage, argument repair,
+  hidden roster extraction or new per-tool polling quota.
+- [ ] Preserve SMALL19 request101's public schema/reply as a portability regression:
+  required summary/next_step alongside anyOf selection were omitted in a complete
+  provider JSON object. Local rejection was correct. Investigate the pinned grammar
+  converter before assigning a cause; this is separate from empty-read looping.
+  Keep old19 unchanged; the next unused actual cohort is20, with a NEW immutable
+  runtime after any fix. No30/100 advancement before truthful12/12.
+- [ ] Diagnose intermittent Windows CUDA initialization failures separately.
+  SMALL14 failed before actor startup; standalone task-free readiness succeeded
+  before15/16/17/18/19,21tokens each, no applications/settings changed. No permanent
+  driver/memory fix established; don't close unrelated user applications.
+- [ ] Make unchanged notebook writes idempotent without bypassing provenance
+  validation or explicit readback. SMALL12 created46 repeated intent revisions;
+  treat duplicate storage and action-loop completion as separate failure modes.
+- [x] Independent small03 audit confirms all 12 emails collected before searching,
+  exact 72-history/71-action reconstruction and 20 matching source hashes; task failure
+  was model-authored duplicate sends plus provider context capacity. Future probe
+  reports distinguish context/output/ambiguous length stops; 68 checks pass. Original
+  failed03 artifacts unchanged; observer-only termination-analysis.json added.
+
+## Terminal voice, mobile lab and capability evaluations (2026-11-04)
+
+- [x] Terminal-only /voice-input and /voice-response controls, independent lazy
+  local speech dependencies and truthful final task updates. Tiny English model
+  installed with official size/SHA; existing base retained. 149 regressions pass,
+  actual Piper-to-WAV-to-tiny transcription passes twice, bare CLI toggles pass.
+  Both controls start off; slash on/off/status supported. See docs/voice.md and
+  docs/voice-controls-verification.md. Transcribed requests use normal configured
+  backend routing; local speech does not imply all Ledger traffic is local.
+- [ ] Verify physical microphone/speaker use and varied speech/noise separately;
+  current evidence is file-based local speech. Voice remains terminal-only for
+  now; mobile voice belongs to the deferred mobile app below.
+- [x] Responsive lab layout and VisualViewport keyboard handling. 29 distinct
+  browser UI checks pass, including native installed WebKit 27.2 with simulated
+  keyboard geometry. Final static files served byte-for-byte on port8878 without
+  restart/data changes. See docs/browser-mobile-verification.md and retained
+  outputs/ledger-mobile-ui-20261103-01 under C:/Users/reese.
+- [ ] Check physical iPhone Safari keyboard, orientation, zoom and safe areas;
+  native WebKit plus emulated viewport geometry is not physical-device evidence.
+- [x] General capability catalog (40 tasks/eight families), private reset fixtures,
+  outcome graders, 400-job planner and separate reliability metrics. 26 tests and
+  five scripted reference workflows pass; zero actual model trials. Ten UI cases
+  explicitly require genuine browser/desktop adapters. External primary source
+  revisions recorded; no benchmark scores claimed. See experiments/capability_evals
+  and docs/agent-capability-evals-verification.md.
+- [ ] Finish the full40-case execution coverage: isolated generated-code grading,
+  ten genuine browser/desktop adapters, complete resource pins and remaining
+  telemetry; then five reset trials per task/setup. Tool path restrictions are
+  not an OS sandbox. The full400-job plan remains execution_ready:false.
+- [x] Unlock five pure-Python engineering cases with an explicit verified isolated
+  profile. Every grading API now uses the pinned offline container and compares
+  private expected values only after stop/removal; no host-Python fallback.
+  Atomic byte-bounded source writes and full hash-pinned paged readback are
+  required.179 integration/legacy checks pass, plus46 worker checks after the
+  final provider fix. Fixtures/executor unchanged; ten UI adapters still absent.
+  See `docs/agent-code-integration-verification.md`.
+- [x] Ran five unassisted native non-thinking engineering trials on frozen09;
+  one private grade each after actor/container stop. Money,ingest,schema code
+  passed3/3 private inputs each; units crashed on list/dict mismatch and upsert
+  failed3/3. Full workflow0/5: money final was Markdown, others exhausted the
+  aggregate token budget. All saved sources were read back; keep every result.
+- [ ] Wire the implemented BrowserAgent task_finish protocol into the isolated
+  capability worker/setup/reporting as a separate versioned opt-in. Browser chat
+  and directory collector support it now; the coding evaluation worker still uses
+  legacy finals. Never reinterpret prose or infer completion from correct artifacts.
+- [ ] Add a bounded isolated coding tool for running the current candidate on
+  declared public inputs, so the model can independently diagnose exceptions
+  and wrong shapes. No hidden inputs/expectations or grading feedback in tools.
+- [ ] Use estimated next prompt cost when admitting cumulative-token spending;
+  current guard records overshoot after response. Preserve actual counters and
+  stop before dispatch when exceeded; no larger budgets to hide finalization gaps.
+- [x] Standalone pinned Docker Python executor:48checks passed, including real
+  host-file/env/network denial, OOM/CPU-time/PID/tmpfs/output/time limits and
+  descendant cleanup; independent review found no blocker. No owned containers
+  remain. Expected outputs never enter the container; wrong outputs return
+  unchanged. No model-generated code or case availability changes yet. See
+  `docs/agent-code-isolation-verification.md` for exact boundaries and CPU limits.
+- [x] Bounded actual Ledger tool-loop runner:25non-executable cases, parent-private
+  post-stop grading, model/source/server pins, explicit completion/readback and
+  token/effect logs.56protocol/fixture tests pass; five code andten UI cases remain
+  unavailable. Sources and ten real initial trials retained in actual-02outputs.
+- [x] Initial native/JSON pilot preserved as confounded: five trials interrupted
+  by Windows Unicode logging, oneHTTP500unexplained; ambiguous warehouse-label
+  criterion and missing-output error taxonomy confound other scores. Preserve02
+  unchanged; transport/criterion repairs were completed before actual-03. One
+  JSON ack_lost trial passed independently; initial mixed scores do not rank models.
+  Also clarify final assistant report versus task-artifact tool contract before
+  claiming native task failures are model reasoning failures. See
+  docs/agent-real-runner-verification.md and output02/independent-audit.json.
+- [x] Pilot-discovered harness defects repaired: lossless Unicode JSONL transport,
+  independent provider-trace/counter reconciliation, allowed missing-output reads
+  distinguished from scope violations, explicit hostile-page label convention.
+  64checks pass with3fail-before regressions; allten02results/66historical sources
+  preserved. Fresh03subsequently ran on an independent immutable snapshot. See
+  docs/agent-runner-cleanup-verification.md.
+- [x] Add public task-artifact schemas to tool declarations and runtime writes,
+  sourced from explicit Case contracts rather than hidden expected values. Reject
+  a status/summary completion report as a replacement for a task artifact, leaving
+  prior correct data intact. Final assistant channel clarified;25public shapes
+  and105checks pass. Future bounded HTTP500diagnostics remain operator-only.
+  See `docs/agent-artifact-contract-verification.md`.
+- [ ] Complete reliable finalization after fresh03: ten paired real trials on
+  five cases yielded3/10strict passes,9/10exact saved artifacts and four false
+  completion claims under process criteria. No transport fault or live help.
+  Immutable111-file snapshot and independent audit retained. Idempotent
+  writes/readback and public resource names pass117checks as recorded below;
+  fresh04subsequently ran as recorded next. Old03grades remain unchanged; five development cases with
+  one repetition are not the full400trial comparison or a model ranking.
+- [x] Byte-identical artifact writes preserve files and prior real readback;
+  changed writes require a new read. Public TASK file/table choices bind into
+  native/JSON tools, runtime authorization and separate per-trial hashes.117checks
+  pass with -Werror; independent9case review found no blocker. Allten03results,
+ 111frozen files and private grading/data remain unchanged. This gate preceded
+  actual04below. See `docs/agent-idempotent-resources-verification.md`.
+- [x] Fresh frozen04paired pilot and independent audits completed without help:
+ 7/10strict passes(native4/5,JSON3/5),10/10exact artifacts andDBstates. JSONreports/
+  ack omitted artifactreadback; nativehostile looped on no-op writes until token
+  limit despite correct saved/read data.111files,67sources and66generations
+  reconcile; no transportfault or observed unauthorized action/disclosure. Preserve
+  allresults and audits.400-job study remains150unavailable+240notrun, costsunknown.
+- [ ] Evaluate the implemented browser terminal mechanism in a fresh frozen trial,
+  then add versioned opt-in setup/worker/metrics support to capability evaluations.
+  Generic native/JSON/batch/budget contracts and browser consumers are implemented;
+  the capability worker remains legacy. Preserve raw authorship and old results;
+  no answer-to-action conversion, inferred completion or live private grade feedback.
+  See `docs/agent-terminal-tool-design.md` and browser-terminal verification reports.
+
+## Future Ledger mobile app
+
+- [ ] Build a Codex/Claude Code-like Ledger mobile app, with an iPhone-first chat
+  interface for assigning and resuming tasks, voice input/responses, task progress
+  and artifact/browser views. Connect securely to Ledger on the desktop and host
+  the mobile web interface on the user's Linode server. Prioritize the agent's
+  reliability and independent evaluation first; mobile app implementation is
+  deferred at the user's request.
+- [ ] Long-running autonomy: durable task state, restart/recovery, symbolic tool
+  contracts/invariants and independent verification for multi-day corporate and
+  scientific work. Measure reliability with local open models before increasing
+  model size; keep coding quality and reasoning quality as separate evaluations.
