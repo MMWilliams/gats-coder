@@ -118,3 +118,61 @@ def test_forced_checkpoint_rejects_raw_source_cited_as_evidence(browser):
     with pytest.raises(ValueError, match='cited by stored record'):
         browser.call('work_checkpoint', {'summary': 'Keep.', 'next_step': 'Go on.', 'source_ids': [source]})
     assert browser.work.checkpoint_references()['checkpoint_ids'] == []
+
+
+def native(name, arguments, step, *, prompt=1000):
+    return {'message': {'content': '', 'tool_calls': [{'id': 'call-%d' % step, 'function': {
+        'name': name, 'arguments': arguments}}]}, 'prompt_eval_count': prompt, 'eval_count': 100}
+
+
+def test_storing_on_every_recovery_attempt_still_ends_in_a_checkpoint(browser):
+    # small26 (2026-11-12): the model chose work_store on all 3 recovery
+    # attempts, never checkpointed, and the envelope ran out. Fix B: the last
+    # attempt offers only work_checkpoint.
+    client = LocalOllama(thinking=False, output_tokens=2048, context_headroom=2048)
+    menus, keys, chosen = [], [], {}
+
+    def request(path, payload):
+        tools = {tool['function']['name'] for tool in payload['tools']}
+        menus.append(tools)
+        step = len(menus)
+        if step == 1:
+            return native('browser_snapshot', {}, step, prompt=26000)
+        if step == 2:
+            chosen['source'] = observed_source(payload['messages'])
+        if 'browser_snapshot' in tools:
+            return {'message': {'content': 'Done.'}, 'prompt_eval_count': 1000, 'eval_count': 20}
+        if 'work_store' in tools:
+            keys.append('person%d' % step)
+            return native('work_store', {'records': [{
+                'key': keys[-1], 'note': 'Seen.', 'status': 'pending', 'evidence': [],
+                'fields': [{'name': 'item', 'value': 'observed item', 'source_id': chosen['source']}]}]}, step)
+        if 'work_checkpoint' in tools:
+            return native('work_checkpoint', {'summary': 'Keep people.', 'next_step': 'Read them back.',
+                                              'record_keys': list(keys)}, step)
+        if 'work_read' in tools:
+            receipt = next(json.loads(m['content']) for m in reversed(payload['messages'])
+                           if m.get('tool_name') == 'work_checkpoint')
+            chosen['reads'] = chosen.get('reads', 0) + 1
+            return native('work_read', {'key': keys[chosen['reads'] - 1],
+                                        'checkpoint_id': receipt['checkpoint_id']}, step)
+        raise AssertionError(sorted(tools))
+
+    client.request = request
+    actor = BrowserAgent(client, browser, max_tools=12, context_chars=120000)
+    prior_notebook_history(actor, browser)
+    answer = actor.ask('Inspect this page and keep it.')
+    assert 'work_store' in menus[1] and 'work_store' in menus[2], menus
+    assert menus[3] == {'work_checkpoint'}, menus
+    assert len(browser.work.checkpoint_references()['checkpoint_ids']) == 1
+    assert answer == 'Done.' and not actor.exhausted, (answer, menus, client.budget_telemetry())
+
+
+def test_final_recovery_attempt_rejects_work_store(browser):
+    source = re.search(r'^source_id: (\S+)$', browser.call('browser_snapshot', {})['text'], re.M).group(1)
+    browser.set_context_usage(0, 120000)
+    browser.set_provider_context_pressure(True, final=True)
+    with pytest.raises(ValueError, match='work_checkpoint'):
+        store(browser, source)
+    browser.set_provider_context_pressure(False)
+    store(browser, source)

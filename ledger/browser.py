@@ -1150,6 +1150,7 @@ class Browser:
         self._context_managed = False
         self._context_pressure = False
         self._provider_context_pressure = False
+        self._provider_final_attempt = False
         self._provider_checkpoint_sole = True
         self._work_store_errors = 0
         self._work_readback_pending = {}
@@ -1368,16 +1369,19 @@ class Browser:
         self._work_observation_chars = 0
         self._context_pressure = False
         self._provider_context_pressure = False
+        self._provider_final_attempt = False
         self._provider_checkpoint_sole = True
         self._provider_readback_chars = None
         self._work_store_errors = 0
 
-    def set_provider_context_pressure(self, pressure):
-        """Trusted resource admission signal, never a model task/status claim."""
-        if type(pressure) is not bool:
+    def set_provider_context_pressure(self, pressure, *, final=False):
+        """Trusted resource admission signal, never a model task/status claim.
+        final marks the last recovery attempt: only a checkpoint can end it."""
+        if type(pressure) is not bool or type(final) is not bool:
             raise ValueError('Provider context pressure must be boolean')
         self._context_managed = True
         self._provider_context_pressure = pressure
+        self._provider_final_attempt = pressure and final
 
     def set_provider_readback_cap(self, chars):
         """Trusted provider-derived readback cap for the next checkpoint, or None."""
@@ -1417,6 +1421,9 @@ class Browser:
                      or not getattr(self, '_provider_checkpoint_sole', True))):
             raise ValueError('Provider context recovery allows only work_store and a sole work_checkpoint '
                              'call; no browser action executed.')
+        if name == 'work_store' and getattr(self, '_provider_final_attempt', False):
+            raise ValueError('Last provider context recovery attempt: call work_checkpoint ALONE with your '
+                             'stored record_keys, summary and next_step; no records changed.')
         if name == 'work_store' and self._work_recovery_due():
             raise ValueError('Notebook recovery required after repeated invalid writes; no records changed. '
                              'Read work_source with a cited source_id before retrying work_store, or '
@@ -1752,7 +1759,7 @@ class Browser:
         if self._context_maintenance_due():
             allowed = ({'work_checkpoint', 'work_store'} if getattr(self, '_provider_context_pressure', False)
                        else WORK_TOOL_NAMES)
-            if self._work_recovery_due():
+            if self._work_recovery_due() or getattr(self, '_provider_final_attempt', False):
                 allowed = allowed - {'work_store'}
             tools = [tool for tool in tools if tool['function']['name'] in allowed]
             if (getattr(self, '_provider_context_pressure', False)
@@ -2537,6 +2544,14 @@ class BrowserAgent:
                         return self._provider_incomplete()
                     pressure(True)
                     self._provider_recovery = True
+                    tools = self._context_tools()
+                    assessment = assess(self.messages, tools, recovery=True)
+                telemetry = assessment.get('telemetry') or {}
+                if (self._provider_recovery and telemetry.get('recovery_attempt_limit') is not None
+                        and telemetry.get('recovery_attempts', 0) >= telemetry['recovery_attempt_limit'] - 1
+                        and not getattr(self.browser, '_provider_final_attempt', True)):
+                    # small26: stores used every attempt; the last one must checkpoint.
+                    self.browser.set_provider_context_pressure(True, final=True)
                     tools = self._context_tools()
                     assessment = assess(self.messages, tools, recovery=True)
                 if (assessment.get('state') != 'normal' or assessment.get('admitted') is not True
