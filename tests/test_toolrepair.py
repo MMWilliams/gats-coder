@@ -154,3 +154,17 @@ def test_truncated_output_stays_fatal():
     with pytest.raises(RuntimeError):
         browser.BrowserAgent(client, stub, max_tools=10).ask('One task.')
     assert dispatches == []
+
+
+def test_text_repaired_but_invalid_call_replays_cleanly():
+    # A trailing comma plus a wrong-typed argument: the model gets a TOOL ERROR,
+    # and the retained history must still be valid JSON for the next request.
+    client, requests = scripted('{"tool":"browser_click","arguments":{"target":7,}}',
+                                json.dumps({'answer': 'ok'}))
+    stub, dispatches = backend()
+    assert browser.BrowserAgent(client, stub, max_tools=10).ask('One task.') == 'ok'
+    assert dispatches == []
+    assert requests[1]['messages'][-1]['content'].startswith('TOOL ERROR')
+    assert 'Host note' not in requests[1]['messages'][-1]['content']
+    assert json.loads(requests[1]['messages'][-2]['content']) == {
+        'tool': 'browser_click', 'arguments': {'target': 7}}

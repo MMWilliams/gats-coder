@@ -429,6 +429,41 @@ def parse_json_decision(value, tools, *, completion_protocol=LEGACY_PROTOCOL):
     return deepcopy(value)
 
 
+def decode_json_decision(content, tools, protocol):
+    """(decision, content to retain, argument problem, repairs) for one JSON reply.
+
+    Syntax noise and lossless shape errors are repaired (toolrepair.py) when
+    the result passes full validation. A call to an offered tool with bad
+    arguments is returned with its problem: provider grammars do not enforce
+    every schema keyword, and BrowserAgent never dispatches it. Anything else
+    raises.
+    """
+    try:
+        value, repairs = json.loads(content, object_pairs_hook=_json_object,
+                                    parse_constant=_reject_json_constant), []
+    except ValueError:
+        repaired = toolrepair.repair_text(content)
+        if repaired is None:
+            raise
+        value, repairs = repaired
+    try:
+        decision, problem = parse_json_decision(value, tools, completion_protocol=protocol), None
+    except RuntimeError:
+        reshaped = toolrepair.repair_call(value, tools)
+        try:
+            if reshaped is None:
+                raise
+            decision, problem = parse_json_decision(reshaped[0], tools, completion_protocol=protocol), None
+            repairs = repairs + reshaped[1]
+        except RuntimeError:
+            decision, problem = value, _argument_problem(value, tools)
+            if problem is None:
+                raise
+    # History keeps the parsed (and repaired) call, so it replays and the model
+    # sees the right shape; a rejected call reports its problem, not repairs.
+    content = json.dumps(decision, ensure_ascii=False) if repairs else content
+    return decision, content, problem, [] if problem else repairs
+
 def _argument_problem(value, tools):
     """Why a well-formed call to an offered tool cannot be dispatched, else None.
 
@@ -925,42 +960,11 @@ class LocalOllama:
         if response.get("done_reason") == "length":
             raise DecisionCutError(response.get('eval_count'))
         content = response.get("message", {}).get("content", "")
-        problem, repairs = None, []
-        protocol = getattr(self, 'completion_protocol', LEGACY_PROTOCOL)
         try:
-            try:
-                value = json.loads(content, object_pairs_hook=_json_object, parse_constant=_reject_json_constant)
-            except ValueError:
-                repaired = toolrepair.repair_text(content)
-                if repaired is None:
-                    raise
-                value, repairs = repaired
-            try:
-                decision = parse_json_decision(value, tools, completion_protocol=protocol)
-            except RuntimeError:
-                decision = None
-                reshaped = toolrepair.repair_call(value, tools)
-                if reshaped is not None:
-                    try:
-                        decision = parse_json_decision(reshaped[0], tools, completion_protocol=protocol)
-                        repairs = repairs + reshaped[1]
-                    except RuntimeError:
-                        pass
-                if decision is None:
-                    # Provider grammars do not enforce every schema keyword. A
-                    # call to an offered tool with bad arguments goes back to
-                    # the model as a tool error; BrowserAgent never dispatches it.
-                    problem = _argument_problem(value, tools)
-                    if problem is None:
-                        raise
-                    decision = value
+            decision, content, problem, repairs = decode_json_decision(
+                content, tools, getattr(self, 'completion_protocol', LEGACY_PROTOCOL))
         except (ValueError, TypeError) as exc:
             raise RuntimeError("Local model returned invalid structured output") from exc
-        if repairs and not problem:
-            # History carries the repaired call, so the model sees the right shape.
-            content = json.dumps(decision, ensure_ascii=False)
-        else:
-            repairs = []
         if 'tool' in decision:
             return {"role": "assistant", "content": "", '_ledger_json_content': content, **(
                 {'_ledger_invalid_decision': problem} if problem else {}), **(
