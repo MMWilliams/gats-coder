@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from .mcp import MCPServer
+from . import toolrepair
 from .browser_budget import (PreparedRequest, RequestBudget, ContextBudgetError,
                              ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY,
                              readback_cap, RECOVERY_TOKENS)
@@ -924,25 +925,46 @@ class LocalOllama:
         if response.get("done_reason") == "length":
             raise DecisionCutError(response.get('eval_count'))
         content = response.get("message", {}).get("content", "")
-        problem = None
+        problem, repairs = None, []
+        protocol = getattr(self, 'completion_protocol', LEGACY_PROTOCOL)
         try:
-            value = json.loads(content, object_pairs_hook=_json_object, parse_constant=_reject_json_constant)
             try:
-                decision = parse_json_decision(value, tools, completion_protocol=getattr(
-                    self, 'completion_protocol', LEGACY_PROTOCOL))
-            except RuntimeError:
-                # Provider grammars do not enforce every schema keyword. A call
-                # to an offered tool with bad arguments goes back to the model
-                # as a tool error; BrowserAgent never dispatches it.
-                problem = _argument_problem(value, tools)
-                if problem is None:
+                value = json.loads(content, object_pairs_hook=_json_object, parse_constant=_reject_json_constant)
+            except ValueError:
+                repaired = toolrepair.repair_text(content)
+                if repaired is None:
                     raise
-                decision = value
+                value, repairs = repaired
+            try:
+                decision = parse_json_decision(value, tools, completion_protocol=protocol)
+            except RuntimeError:
+                decision = None
+                reshaped = toolrepair.repair_call(value, tools)
+                if reshaped is not None:
+                    try:
+                        decision = parse_json_decision(reshaped[0], tools, completion_protocol=protocol)
+                        repairs = repairs + reshaped[1]
+                    except RuntimeError:
+                        pass
+                if decision is None:
+                    # Provider grammars do not enforce every schema keyword. A
+                    # call to an offered tool with bad arguments goes back to
+                    # the model as a tool error; BrowserAgent never dispatches it.
+                    problem = _argument_problem(value, tools)
+                    if problem is None:
+                        raise
+                    decision = value
         except (ValueError, TypeError) as exc:
             raise RuntimeError("Local model returned invalid structured output") from exc
+        if repairs and not problem:
+            # History carries the repaired call, so the model sees the right shape.
+            content = json.dumps(decision, ensure_ascii=False)
+        else:
+            repairs = []
         if 'tool' in decision:
             return {"role": "assistant", "content": "", '_ledger_json_content': content, **(
                 {'_ledger_invalid_decision': problem} if problem else {}), **(
+                {'_ledger_repaired': '; '.join(repairs)} if repairs else {}), **(
                 {"thinking": response['message']['thinking']} if 'thinking' in response.get('message', {}) else {}),
                 "tool_calls": [{"function": {
                 "name": decision["tool"], "arguments": decision["arguments"]}}]}
@@ -2603,6 +2625,7 @@ class BrowserAgent:
                 raise
             self._check_host_control()
             invalid = message.pop('_ledger_invalid_decision', None)
+            repaired = message.pop('_ledger_repaired', None)
             invalid_streak = invalid_streak + 1 if invalid else 0
             serialized = json.dumps(message, ensure_ascii=False)
             if redact(serialized) != serialized:
@@ -2689,6 +2712,9 @@ class BrowserAgent:
                     except Exception as exc:
                         result = {"text": f"TOOL ERROR: {type(exc).__name__}: {exc}"}
                 text = redact(result["text"])
+                if repaired and not terminal:
+                    text += (f'\nHost note: your call was repaired before it ran ({repaired}). '
+                             'Send it in the repaired form shown in your last message.')
                 if accepted_terminal and text != result['text']:
                     accepted_terminal = False
                     result = {'text': 'TOOL ERROR: terminal receipt changed during redaction; decision not accepted'}
