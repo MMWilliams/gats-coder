@@ -11,8 +11,9 @@ def plain(lines):
 
 
 def test_tool_call_shows_arguments_and_first_result_line():
-    lines = plain(steplog.tool_call('browser_navigate', {'url': 'https://x.test/a'}, 'Page: X\nmore'))
-    assert 'browser_navigate(url=https://x.test/a)' in lines[0]
+    lines = plain(steplog.tool_call('browser_navigate', {'url': 'https://x.test/a'},
+                                    '### Page\n- Page Title: X\nmore'))
+    assert lines[0].endswith('Open https://x.test/a')
     assert lines[1].endswith('Page: X')
 
 
@@ -20,7 +21,7 @@ def test_tool_error_and_long_values_stay_one_line():
     lines = plain(steplog.tool_call('browser_evaluate', {'function': 'a\n' * 200},
                                     "TOOL ERROR: Not allowed to load local resource"))
     assert len(lines) == 2 and '\n' not in lines[0] and len(lines[0]) < 200
-    assert 'Not allowed to load local resource' in lines[1]
+    assert lines[1].endswith('Failed: Not allowed to load local resource')
 
 
 def test_episode_action_lists_commands_and_files():
@@ -57,5 +58,15 @@ def test_browser_agent_logs_each_call():
         labels.append(text)
     report.log = progress.log
     assert browser.BrowserAgent(client, stub, max_tools=5).ask('go', report) == 'ok'
-    assert 'browser_navigate(url=https://x.test)' in ui.plain(logged[0]) and ui.plain(logged[1]).endswith('Loaded X')
+    assert ui.plain(logged[0]).endswith('Open https://x.test') and ui.plain(logged[1]).endswith('Loaded X')
     assert any(label.startswith('model thinking') for label in labels)
+
+
+def test_plain_english_for_notes_forms_and_unknown_tools():
+    form = {'fields': [{'name': 'Link', 'value': 'https://y.test'}]}
+    assert steplog.describe('browser_fill_form', form) == 'Fill in Link = "https://y.test"'
+    notes = {'records': [{'key': 'v1', 'status': 'in_progress'}]}
+    assert steplog.describe('work_store', notes) == 'Save notes: v1 (in progress)'
+    assert steplog.describe('browser_resize', {'width': 800}) == 'Resize (width 800)'
+    assert steplog.outcome('TOOL ERROR: ValueError: {"message": "Quote not found"}') == 'Failed: Quote not found'
+    assert steplog.outcome('x\n### Downloads saved by Ledger\n- C:/d/a.mp4\n') == 'Downloaded C:/d/a.mp4'

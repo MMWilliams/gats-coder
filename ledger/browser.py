@@ -1276,9 +1276,14 @@ class Browser:
                 # every other caller stays in an in-memory isolated profile.
                 "browserName": "chromium", "isolated": profile is None,
                 **({"userDataDir": str(Path(profile).resolve())} if profile is not None else {}),
+                # Native permission prompts (clipboard, notifications,
+                # location) sit outside the page, so the model can neither
+                # see nor answer them and the site waits forever. Deny them
+                # all; grant only clipboard writes, which reveal nothing.
                 "launchOptions": {"channel": "chromium", "headless": headless,
-                                  "chromiumSandbox": True},
-                "contextOptions": {"serviceWorkers": "block", **({'acceptDownloads': False} if self._credential_mode else {})}}}
+                                  "chromiumSandbox": True, "args": ["--deny-permission-prompts"]},
+                "contextOptions": {"serviceWorkers": "block", "permissions": ["clipboard-write"],
+                                   **({'acceptDownloads': False} if self._credential_mode else {})}}}
             if attach:
                 # The user's running Chrome, through the Playwright extension,
                 # which asks them there to approve the connection.
