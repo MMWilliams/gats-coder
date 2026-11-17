@@ -26,6 +26,7 @@ import urllib.request
 from pathlib import Path
 
 from .mcp import MCPServer
+from . import steplog
 from .browser_budget import (PreparedRequest, RequestBudget, ContextBudgetError,
                              ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY,
                              readback_cap, RECOVERY_TOKENS)
@@ -2566,6 +2567,8 @@ class BrowserAgent:
                 return "Context limit reached. Use /clear and restate the remaining task; browser and datasets are still available."
             try:
                 self._check_host_control()
+                if progress:
+                    progress(f"model thinking (after {used} tool calls)")
                 message = (self.model.chat(self.messages, tools, recovery=True) if self._provider_recovery
                            else self.model.chat(self.messages, tools))
             except ContextBudgetError:
@@ -2695,6 +2698,13 @@ class BrowserAgent:
                     text = redact(result['text'])
                 if len(text) > 18000:
                     text = text[:18000] + "\n[Truncated: narrow extraction or use browser_find.]"
+                log = getattr(progress, 'log', None)
+                if callable(log):
+                    try:
+                        log(*steplog.tool_call(redact(str(name)), json.loads(redact(json.dumps(
+                            arguments, ensure_ascii=False, default=str))), text))
+                    except (TypeError, ValueError):
+                        log(*steplog.tool_call(redact(str(name)), '(unprintable arguments)', text))
                 if terminal:
                     saved_result = deepcopy(result)
                     saved_result['text'] = text

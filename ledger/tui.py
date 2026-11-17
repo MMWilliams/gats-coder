@@ -247,6 +247,16 @@ class Progress:
     def __init__(self, label: str):
         self.label = label
         self.started = time.monotonic()
+        self.live = False  # set by spinner() while it owns the terminal
+
+    def log(self, *lines: str) -> None:
+        """Print lines permanently above the indicator: the step transcript."""
+        if not self.live:
+            return
+        with _WRITE:
+            for line in lines:
+                sys.stdout.write("\r\x1b[K" + ui.console_safe(line) + "\n")
+            sys.stdout.flush()
 
     def __call__(self, text: str) -> None:
         """Switch the displayed phase (usable directly as a callback)."""
@@ -290,6 +300,8 @@ def shimmer(text: str, secs: float) -> str:
 # over the question every 80ms and the session looks hung while it is
 # actually waiting for a keypress nobody can see.
 _ACTIVE: dict | None = None
+# The spinner thread and Progress.log share the line; one writer at a time.
+_WRITE = threading.Lock()
 
 
 @contextmanager
@@ -331,10 +343,12 @@ def spinner(label: str):
         while not stop.wait(0.08):
             if record["paused"]:
                 continue
-            sys.stdout.write("\r" + handle.line(next(frames)) + "\x1b[K")
-            sys.stdout.flush()
+            with _WRITE:
+                sys.stdout.write("\r" + handle.line(next(frames)) + "\x1b[K")
+                sys.stdout.flush()
 
     t = threading.Thread(target=spin, daemon=True)
+    handle.live = True
     sys.stdout.write("\x1b[?25l")  # hide cursor
     sys.stdout.flush()
     t.start()
@@ -343,6 +357,7 @@ def spinner(label: str):
     finally:
         stop.set()
         t.join(timeout=0.5)
+        handle.live = False
         _ACTIVE = previous
         sys.stdout.write("\r\x1b[K\x1b[?25h")  # clear line, show cursor
         sys.stdout.flush()

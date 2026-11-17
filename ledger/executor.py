@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import credentials, sandbox
+from . import credentials, sandbox, steplog
 from .actions import Action, Catalog
 from .failures import (FailureTracker, broken_imports, failure_sensor,
                        importers_of, tracked_python)
@@ -247,6 +247,14 @@ class ExecContext:
                 self.progress(text)
             except Exception:
                 pass  # a broken display must never fail an episode
+
+    def log(self, *lines: str) -> None:
+        log = getattr(self.progress, "log", None)
+        if callable(log):
+            try:
+                log(*lines)
+            except Exception:
+                pass
 
 
 class Skill(Protocol):
@@ -965,6 +973,10 @@ class RepoExecutor:
                 **({"tree": tree} if tree else {}),
             )
         self._fire_hooks("post_action", action_name, action.risk)
+        diff_blob = self.ctx.blobs.directory / f"{result.artifacts.get('diff', '')}.txt"
+        self.ctx.log(*steplog.episode_action(
+            action_name, result.ok, result.commands,
+            diff_blob.read_text(encoding="utf-8") if "diff" in result.artifacts and diff_blob.exists() else ""))
 
         obs = self.sensors.probe(self.ctx.worktree)
         false_claims = sorted(set(result.claimed_props) - obs)
