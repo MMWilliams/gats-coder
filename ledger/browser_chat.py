@@ -278,6 +278,15 @@ class BrowserChat:
             if isinstance(exc,(KeyboardInterrupt,SystemExit)):raise
             raise RuntimeError(message) from None
 
+    def context_full(self):
+        """The last request paused because its transcript reached the limit."""
+        return self._agent is not None and getattr(self._agent,'pause_reason',None)=='transcript_size'
+
+    def continue_fresh(self, text, progress=None):
+        """Start a fresh browser context on an already-routed browser task."""
+        self.clear();self._routed_text=text;self.last_route='browser'
+        return self.ask(text,progress)
+
     def clear(self):
         try:self._reset_browser()
         finally:
