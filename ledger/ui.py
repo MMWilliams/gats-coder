@@ -107,10 +107,13 @@ TRUECOLOR = _detect_truecolor()
 # The palette. Violet into cyan is LEDGER's mark; the rest carry meaning
 # (green verified, amber attention, red refused) and never decoration.
 THEME = {
-    "violet": (139, 92, 246), "indigo": (99, 102, 241), "cyan": (34, 211, 238),
-    "green": (74, 222, 128), "amber": (251, 191, 36), "red": (248, 113, 113),
-    "pink": (244, 114, 182), "gray": (125, 125, 140), "white": (236, 236, 244),
-    "slate": (71, 85, 105),
+    # Neo-brutalist, desert-monolith palette: black ground, ash and stone
+    # grays, one muted sand for emphasis and oxidized rust for failure.
+    # Names are roles kept from the older palette, not hues.
+    "violet": (176, 170, 160), "indigo": (112, 108, 102), "cyan": (222, 216, 204),
+    "green": (196, 190, 176), "amber": (168, 142, 98), "red": (172, 86, 66),
+    "pink": (142, 134, 124), "gray": (96, 94, 90), "white": (236, 232, 224),
+    "slate": (58, 57, 54),
 }
 
 
@@ -283,7 +286,7 @@ def kv(label: str, value: str, width: int = 11) -> str:
 
 def rule(title: str = "") -> str:
     """A dimmed section rule, optionally titled."""
-    line = "─" if UNICODE else "-"
+    line = "━" if UNICODE else "-"
     if not title:
         return dim(line * 44)
     pad = line * max(2, 42 - len(title))
@@ -341,7 +344,7 @@ def panel(title: str, lines: list[str], *, color: str = "slate",
     if width is None:
         import shutil
         width = min(max(40, shutil.get_terminal_size().columns) - 1, 96)
-    tl, tr, bl, br, h, v = ("╭", "╮", "╰", "╯", "─", "│") if UNICODE         else ("+", "+", "+", "+", "-", "|")
+    tl, tr, bl, br, h, v = ("┏", "┓", "┗", "┛", "━", "┃") if UNICODE         else ("+", "+", "+", "+", "-", "|")
     inner = width - 4
     head = f"{h} " + rgb(title, title_color, bold=True) + " " if title else h
     top = rgb(tl, color) + rgb(head[:1], color) + head[1:]         + rgb(h * max(1, width - 2 - visible_len(head)) + tr, color)
