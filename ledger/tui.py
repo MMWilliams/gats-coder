@@ -91,7 +91,7 @@ def banner(repo: str, profile: str, backend_id: str, *, skip: bool = False,
                  f"/help {ui.SEP} /status")
     if session:
         tip += ui.dim(f" {ui.SEP} session {session[-4:]}")
-    lines += [tip, ui.dim(("─" if ui.UNICODE else "-") * frame_width())]
+    lines += [tip, ui.dim(("━" if ui.UNICODE else "-") * frame_width())]
     return "\n".join(lines)
 
 
@@ -194,7 +194,7 @@ def render(text: str) -> str:
     Identity when colour is off, so piped output is exactly what was said."""
     if not ui.COLOR:
         return text
-    bar = ui.rgb("│" if ui.UNICODE else "|", "slate")
+    bar = ui.rgb("┃" if ui.UNICODE else "|", "slate")
     out, lang, in_code = [], "", False
     for line in text.split("\n"):
         stripped = line.strip()
@@ -202,10 +202,10 @@ def render(text: str) -> str:
             if not in_code:
                 in_code, lang = True, stripped[3:].strip()
                 label = ui.rgb(f" {lang or 'code'} ", "gray")
-                out.append(ui.rgb("╭─" if ui.UNICODE else "+-", "slate") + label)
+                out.append(ui.rgb("┏━" if ui.UNICODE else "+-", "slate") + label)
             else:
                 in_code = False
-                out.append(ui.rgb("╰─" if ui.UNICODE else "+-", "slate"))
+                out.append(ui.rgb("┗━" if ui.UNICODE else "+-", "slate"))
             continue
         if in_code:
             if lang == "diff" or (not lang and line[:1] in "+-@" and line[:3] != "---"):
@@ -403,6 +403,14 @@ class EditorState:
         self.buffer = pick
         self.cursor = len(self.buffer)
 
+    def suggestion(self) -> str:
+        """The rest of the first matching /command, shown dimmed after the
+        cursor as the user types; Right or Tab accepts it."""
+        if self.cursor != len(self.buffer) or self._comp_prefix is not None:
+            return ""
+        m = self.matches()
+        return m[0][0][len(self.buffer):] if m else ""
+
     # -- history -------------------------------------------------------------
     def _hist(self, direction: int) -> None:
         if not self.history:
@@ -445,6 +453,9 @@ class EditorState:
                            + self.buffer[self.cursor + 1:])
         elif key == "left":
             self.cursor = max(0, self.cursor - 1)
+        elif key == "right" and self.cursor == len(self.buffer) and self.suggestion():
+            self.buffer += self.suggestion()
+            self.cursor = len(self.buffer)
         elif key == "right":
             self.cursor = min(len(self.buffer), self.cursor + 1)
         elif key == "home":
@@ -573,7 +584,7 @@ class LineEditor:
         """The three frame lines plus the cursor's 1-based screen column.
         Pure string work -- no terminal required, so it is testable."""
         width = frame_width()
-        tl, tr, bl, br, h, v = ("╭", "╮", "╰", "╯", "─", "│") \
+        tl, tr, bl, br, h, v = ("┏", "┓", "┗", "┛", "━", "┃") \
             if ui.UNICODE else ("+", "+", "+", "+", "-", "|")
         prompt = "❯ " if ui.UNICODE else "> "
 
@@ -588,11 +599,12 @@ class LineEditor:
         top = head + h * max(1, width - len(head) - 1) + tr
         edge = "red" if self.danger else "violet"
 
-        body_text = prompt + shown
+        ghost = self.state.suggestion()[:max(0, room - len(shown))]
+        body_text = prompt + shown + ghost
         pad = " " * max(0, inner - len(body_text))
         mid = (ui.rgb(v, edge) + " " + ui.gradient(prompt, "violet", "cyan",
                                                     bold=True)
-               + shown + pad + " " + ui.rgb(v, edge))
+               + shown + ui.dim(ghost) + pad + " " + ui.rgb(v, edge))
 
         hint = self.state.hint(budget=max(4, width - 6))
         hint_room = max(0, width - 6 - ui.visible_len(hint))
