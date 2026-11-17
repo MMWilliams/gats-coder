@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -783,8 +784,7 @@ class LocalOllama:
         if chat and active:
             self._budget_wire_attempted = True
         try:
-            with self.opener.open(req, timeout=self.timeout) as response:
-                value = json.load(response)
+            value = self._open_surviving_runner_loss(req)
             if chat:
                 counts = {key: value.get(key) for key in ('prompt_eval_count', 'eval_count')} if isinstance(value, dict) else {}
                 if active:
@@ -811,6 +811,29 @@ class LocalOllama:
             raise error from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"Local Ollama unavailable at {self.base_url}; start Ollama") from exc
+
+    def _open_surviving_runner_loss(self, req):
+        """Send one request; if the model process dies under it (a memory
+        guard kill, an OOM), wait and send the identical request again. The
+        model has not answered, so no action ran and a resend is safe."""
+        for wait in (*RUNNER_RETRY_WAITS, None):
+            try:
+                with self.opener.open(req, timeout=self.timeout) as response:
+                    return json.load(response)
+            except urllib.error.HTTPError as exc:
+                _capture_http_error(exc)
+                raw = getattr(exc, '_ledger_http_capture', {}).get('raw', b'')
+                if wait is None or exc.code != 500 or b'runner process' not in raw:
+                    raise
+                reason = 'the local model process stopped (often a memory guard kill)'
+            except urllib.error.URLError as exc:
+                if wait is None or not isinstance(getattr(exc, 'reason', None), ConnectionError):
+                    raise
+                reason = 'the local model server is not answering'
+            notice = getattr(self, 'notice', None)
+            if callable(notice):
+                notice(f'! {reason}; retrying the same request in {wait}s')
+            time.sleep(wait)
 
     def preflight(self):
         info = self.request("/api/show", {"model": self.model})
@@ -1134,6 +1157,7 @@ USER_FILE_TOOLS = [
 ]
 USER_FILE_CHARS = 20000
 BASE_CONTEXT_TOKENS = 32768
+RUNNER_RETRY_WAITS = (30, 60, 120)
 
 
 def context_window(info):
@@ -2615,6 +2639,8 @@ class BrowserAgent:
 
     def _run_request(self, progress=None):
         redact = getattr(self.browser, 'redact', lambda text: text)
+        # Provider-level waits (a restarting model) appear in the step log too.
+        self.model.notice = getattr(progress, 'log', None)
         used = 0
         # An explicit resume gets a new bounded attempt without retiring evidence
         # or resetting the provider epoch. Ordinary observations reset the streak.

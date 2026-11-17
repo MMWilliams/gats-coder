@@ -117,3 +117,33 @@ def test_contract_hint_names_the_alternatives():
         {'required': ['record_keys']}, {'required': ['source_ids']}]}
     hint = browser._contract_hint(schema)
     assert 'summary, next_step' in hint and 'record_keys (a non-empty list) or source_ids' in hint
+
+
+def test_a_killed_model_runner_is_waited_out_and_the_request_resent(monkeypatch):
+    import io, urllib.error
+    monkeypatch.setattr(browser.time, 'sleep', lambda s: waits.append(s))
+    waits, notices, sent = [], [], []
+    class Opener:
+        def open(self, req, timeout=None):
+            sent.append(req.data)
+            if len(sent) < 3:
+                raise urllib.error.HTTPError(req.full_url, 500, 'err', {}, io.BytesIO(
+                    b'{"error":"llama runner process has terminated: exit status 1"}'))
+            return io.BytesIO(b'{"ok": true}')
+    client = browser.LocalOllama()
+    client.opener, client.notice = Opener(), notices.append
+    assert client.request('/api/tags') == {'ok': True}
+    assert waits == list(browser.RUNNER_RETRY_WAITS[:2]) and len(set(sent)) == 1
+    assert all('retrying the same request' in n for n in notices)
+
+
+def test_other_server_errors_are_not_retried(monkeypatch):
+    import io, urllib.error
+    monkeypatch.setattr(browser.time, 'sleep', lambda s: pytest.fail('no wait expected'))
+    class Opener:
+        def open(self, req, timeout=None):
+            raise urllib.error.HTTPError(req.full_url, 500, 'err', {}, io.BytesIO(b'{"error":"bad template"}'))
+    client = browser.LocalOllama()
+    client.opener = Opener()
+    with pytest.raises(RuntimeError, match='HTTP 500'):
+        client.request('/api/tags')
