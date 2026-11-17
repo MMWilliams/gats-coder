@@ -63,7 +63,8 @@ def test_user_paths_never_come_from_carried_notes():
 
 
 @pytest.mark.parametrize('reason, full', [('transcript_size', True), ('context_budget', True),
-                                          ('tool_limit', True), ('invalid_decision', False)])
+                                          ('tool_limit', True), ('output_limit', True),
+                                          ('invalid_decision', False)])
 def test_budget_pauses_are_continuable(reason, full):
     chat = browser_chat.BrowserChat.__new__(browser_chat.BrowserChat)
     chat._agent = SimpleNamespace(pause_reason=reason)

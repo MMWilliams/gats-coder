@@ -883,7 +883,9 @@ def _browser_session(root, cfg):
     transport={'actor_json_tools':block['actor_json_tools']} if 'actor_json_tools' in block else {}
     if 'completion_protocol' in block:transport['completion_protocol']=block['completion_protocol']
     return BrowserChat(root,headless=bool(block.get('headless',False)),output=block.get('output'),
-                       max_tools=block.get('max_tools',1000),actor_thinking=block.get('actor_thinking'),**transport)
+                       max_tools=block.get('max_tools',1000),actor_thinking=block.get('actor_thinking'),
+                       # A cut-off reply pauses (auto-continue resumes it) instead of ending the task.
+                       pause_on_output_limit=bool(block.get('pause_on_output_limit',True)),**transport)
 
 
 def _browser_input(read, browser, history=None):

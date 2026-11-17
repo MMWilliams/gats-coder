@@ -16,7 +16,7 @@ from . import tui
 from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins, user_paths_in, BASE_CONTEXT_TOKENS
 from .browser_credentials import canonical_origin
 from .browser_terminal import validate_completion_protocol
-CONTINUABLE_PAUSES = frozenset({'transcript_size', 'context_budget', 'tool_limit'})
+CONTINUABLE_PAUSES = frozenset({'transcript_size', 'context_budget', 'tool_limit', 'output_limit'})
 
 
 class BrowserRoutingUnavailable(RuntimeError):
