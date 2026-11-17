@@ -99,9 +99,7 @@ def test_invalid_envelope_is_rejected_before_actual_agent_dispatch(decision):
     {'tool': 'browser_type', 'arguments': {'target': 'p7'}},
     {'tool': 'browser_type', 'arguments': {'target': 'p7', 'value': 3}},
     {'tool': 'browser_snapshot', 'arguments': {'target': 'p7'}},
-    {'tool': 'recall', 'arguments': {'contact_handle': 'sam.west', 'query': '', 'history': 'true'}},
     {'tool': 'read_source', 'arguments': {'contact_handle': 'sam.west', 'source_id': True}},
-    {'tool': 'read_source', 'arguments': {'contact_handle': 'sam.west', 'source_id': '7'}},
     {'tool': 'read_source', 'arguments': {'contact_handle': 'sam.west', 'source_id': 0}},
     {'tool': 'cancel_memory', 'arguments': {'contact_handle': 'sam.west', 'candidate_id': -1, 'reason': 'cancel'}},
     {'tool': 'commit_memory', 'arguments': {**VALID[7]['arguments'], 'value_kind': 'guessed_kind'}},
@@ -118,6 +116,25 @@ def test_invalid_declared_arguments_never_reach_browser(decision):
     assert dispatches == [] and len(requests) == 1
     assert agent.messages[-1]['content'].startswith('TOOL ERROR')
 
+
+
+@pytest.mark.parametrize('decision, arguments', [
+    ({'tool': 'recall', 'arguments': {'contact_handle': 'sam.west', 'query': '', 'history': 'true'}},
+     {'contact_handle': 'sam.west', 'query': '', 'history': True}),
+    ({'tool': 'read_source', 'arguments': {'contact_handle': 'sam.west', 'source_id': '7'}},
+     {'contact_handle': 'sam.west', 'source_id': 7}),
+])
+def test_lossless_type_repairs_dispatch_with_a_note(decision, arguments):
+    # Since the 2026-11 harness study, a JSON-literal string in a typed field is
+    # reshaped (toolrepair.py) instead of costing a model round trip.
+    client, requests = provider(decision)
+    dispatches = []
+    backend = SimpleNamespace(tools=TOOLS,
+        call=lambda name, args: (dispatches.append((name, args)) or {'text': 'visible'}))
+    agent = browser.BrowserAgent(client, backend, max_tools=1)
+    agent.ask('One task.')
+    assert dispatches == [(decision['tool'], arguments)]
+    assert 'Host note' in agent.messages[-1]['content']
 
 def test_generated_schema_has_disjoint_branches_and_exact_declared_parameters():
     all_tools = deepcopy(TOOLS + browser.DATA_TOOLS)

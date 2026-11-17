@@ -198,3 +198,73 @@ fixers, LLM value functions (moatless). Each puts a model in the plan loop.
 - **Agentless:** fixed file -> function -> line localization, N sampled
   patches, reproduction tests valid only if they fail on the original code
   (`test/run_reproduction_tests.py:59-63`), regression filtering, majority vote.
+
+# 2026-11-16 pass: open-model harnesses
+
+Fresh shallow clones in `~/harness-study-2026-11`, read only, nothing run:
+NousResearch/hermes-agent e2fb450a (MIT), sst/opencode 0ac0d7e, cline 146894b,
+OpenHands/software-agent-sdk 14b7007, aider 5dc9490 (unchanged since the
+October pass). Command Code (CommandCodeAI) is closed source: the GitHub repo
+holds only a readme and a mods registry, and the npm package is a minified
+`UNLICENSED` bundle, so it was studied from its blog and docs only.
+
+**Every open-model harness repairs tool calls deterministically.** Command Code
+repairs before execution and returns the result with a hint naming the right
+shape (an ordered repair table per failure, about four per model). Hermes:
+parse cascade (`agent/message_sanitization.py:230-290`), name repair with
+difflib (`agent/agent_runtime_helpers.py:2554-2597`), schema coercion
+(`tools/arg_coercion.py`). opencode: an `execute.before` plugin
+(`packages/core/src/plugin/tool-input-repair.ts:74-200`) and control-char
+escaping (`packages/ai/src/protocols/utils/partial-json.ts:62-96`). cline
+refuses to repair an unterminated string, since that means truncation
+(`shared/src/parse/json.ts:83-91`). OpenHands rejoins chunked strings and trims
+trailing garbage (`openhands-sdk/openhands/sdk/agent/utils.py:125-267`).
+LEDGER shipped this as `ledger/toolrepair.py` (branch tool-call-repair):
+lossless reshapes only, accepted only if the full schema then passes, a host
+note on the result, and truncated output never repaired. This reverses the
+e05c383 "host never repairs arguments" rule for lossless cases.
+
+Next, ranked:
+
+1. **Non-native function-call fallback.** For models without native tools or
+   with repeated bad JSON, tools go in the prompt as
+   `<function=name><parameter=k>v</parameter></function>` with a stop word,
+   and a forgiving parser (OpenHands `llm/mixins/fn_call_converter.py:501-630`).
+   Probe Ollama `/api/show` once for the `tools` capability and context length
+   (opencode `core/src/plugin/provider/ollama.ts:55-88`) instead of guessing.
+2. **Verified procedures (Hermes skills, stricter).** Hermes lets the model
+   write `SKILL.md` and checks only structure. LEDGER should promote a
+   procedure only from a journal run its sensors passed, store use_count and
+   last_used, and retire by Hermes' deterministic curator: active, stale at
+   14 days, archived at 30, never deleted, pins exempt
+   (`agent/curator.py:198-243`, `tools/skill_usage.py`).
+3. **Capped memory written by code.** Hermes: two `§`-delimited files with hard
+   char caps, a snapshot frozen at session start so the prompt prefix stays
+   cached, and over-cap writes refused with "prune first"
+   (`tools/memory_tool_store.py:179-340`). LEDGER version: entries come from
+   journal facts (failure signatures, verified fix commands, repo quirks), not
+   an LLM reviewer. Plus FTS5 search over past journals (Hermes
+   `tools/session_search_tool.py`).
+4. **Browser watchdog.** Only timeouts count; three in a row kill the browser
+   processes and restart the session, last retry with a 30 s timeout
+   (OpenHands `openhands-tools/.../browser_use/impl.py:547-624`).
+5. **Deterministic context prune before any summary.** Dedup identical tool
+   results with back-references, shrink old large results to a stub that names
+   how to fetch them again (Hermes `agent/context_compressor_prune.py:37-58`,
+   `context_compressor_tail.py:46`).
+6. **Git hygiene from aider.** Commit the user's dirty files separately before
+   editing; undo only a commit LEDGER made, with one parent, unpushed, and no
+   touched file dirty (`coders/base_coder.py:2175-2188`, `commands.py:553-640`).
+   Commit messages from a template, not a model.
+7. **Path-triggered instructions.** A rule with a gitignore-style glob is
+   injected when the agent touches a matching file (OpenHands
+   `sdk/skills/trigger.py:39-48`).
+8. **Taste (Command Code), journal-derived.** Their signals are accepts,
+   rejects and post-accept edits; learnings are markdown with a 0-1
+   confidence, high confidence enforced, low kept as hints, conflicts flagged,
+   push/pull merges. LEDGER already journals approvals and denials; the user's
+   edits to a merged LEDGER diff are the missing signal.
+
+Skipped: LLM background reviewers that write memory or skills (Hermes),
+LLM goal judges (opencode goal plugin), prompt-cache breakpoints (Anthropic
+only; Ollama doesn't need them), ~30 chat-platform gateways, subagents.
