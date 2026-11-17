@@ -88,3 +88,12 @@ def test_repeated_identical_failure_gets_a_host_note():
     results = [m['content'] for m in requests[-1]['messages'] if m['role'] == 'tool']
     assert ['Host note' in r for r in results] == [False, False, True]
     assert 'failed 3 times' in results[-1]
+
+
+def test_context_window_is_the_models_full_length(monkeypatch):
+    monkeypatch.delenv('LEDGER_OLLAMA_NUM_CTX', raising=False)
+    assert browser.context_window({'model_info': {'qwen35.context_length': 262144}}) == 262144
+    assert browser.context_window({'model_info': {'llama.context_length': 8192}}) == 8192
+    assert browser.context_window({}) == browser.BASE_CONTEXT_TOKENS
+    monkeypatch.setenv('LEDGER_OLLAMA_NUM_CTX', '65536')
+    assert browser.context_window({'model_info': {'qwen35.context_length': 262144}}) == 65536

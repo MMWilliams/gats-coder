@@ -13,7 +13,7 @@ import re
 from urllib.parse import urlsplit
 
 from . import tui
-from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins, user_paths_in
+from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins, user_paths_in, BASE_CONTEXT_TOKENS
 from .browser_credentials import canonical_origin
 from .browser_terminal import validate_completion_protocol
 CONTINUABLE_PAUSES = frozenset({'transcript_size', 'context_budget', 'tool_limit'})
@@ -215,7 +215,10 @@ class BrowserChat:
         self._check_host_control()
         browser=self.browser_factory(self.output,headless=self.headless,**({'logins':logins} if logins is not None else {}))
         self._model=model;self._browser=browser
-        self._agent=BrowserAgent(model,browser,max_tools=self.max_tools,context_chars=self.context_chars,**terminal)
+        # The transcript limit was sized for a 32k-token window; scale it with the real one.
+        scale=max(1.0,getattr(model,'context_tokens',BASE_CONTEXT_TOKENS)/BASE_CONTEXT_TOKENS)
+        self._agent=BrowserAgent(model,browser,max_tools=self.max_tools,
+                                 context_chars=int(self.context_chars*scale),**terminal)
 
     @property
     def context_status(self):

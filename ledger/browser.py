@@ -821,6 +821,7 @@ class LocalOllama:
         if "tools" not in caps:
             raise RuntimeError("The selected local model does not support tool calls")
         self.vision = "vision" in caps
+        self.context_tokens = context_window(info)
         available_thinking = 'thinking' in caps
         if self._thinking_override is True and not available_thinking:
             raise RuntimeError('The selected local model does not support thinking')
@@ -930,7 +931,7 @@ class LocalOllama:
         # https://huggingface.co/Qwen/Qwen3-8B#best-practices
         return {"temperature": 0.6 if getattr(self, 'thinking', False) else 0.7,
                 "top_p": 0.95 if getattr(self, 'thinking', False) else 0.8, "top_k": 20,
-                "min_p": 0, "num_ctx": 32768,
+                "min_p": 0, "num_ctx": getattr(self, 'context_tokens', BASE_CONTEXT_TOKENS),
                 "num_predict": getattr(self, 'output_tokens', 8192)}
 
     @staticmethod
@@ -1132,6 +1133,19 @@ USER_FILE_TOOLS = [
         'path': {'type': 'string'}, 'offset': {'type': 'integer', 'minimum': 0}}, ['path']),
 ]
 USER_FILE_CHARS = 20000
+BASE_CONTEXT_TOKENS = 32768
+
+
+def context_window(info):
+    """The model's full trained context length from /api/show (reese 11-17:
+    use the max). LEDGER_OLLAMA_NUM_CTX lowers it when memory is short; the
+    old fixed 32768 when the model does not say."""
+    override = os.environ.get('LEDGER_OLLAMA_NUM_CTX', '')
+    if override.isdigit():
+        return int(override)
+    trained = [v for k, v in (info.get('model_info') or {}).items()
+               if k.endswith('.context_length') and type(v) is int and v > 0]
+    return max(trained) if trained else BASE_CONTEXT_TOKENS
 REPEATED_FAILURE_LIMIT = 3
 # Windows (C:\...) or home-relative (~/...) paths, up to whitespace or a quote.
 _USER_PATH = re.compile(r'''(?:[A-Za-z]:[\\/]|~[\\/])[^\s"'<>|*?]+''')
