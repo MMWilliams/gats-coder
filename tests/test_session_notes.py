@@ -22,7 +22,7 @@ class Browser:
         self.asked.append(text)
         progress.log('● browser_navigate(url=https://x.test)', '  ⎿ Loaded')
         return 'Context limit reached.' if self.full_times else 'done'
-    def continue_fresh(self, text, progress=None):
+    def continue_fresh(self, text, progress=None, user_text=None):
         self.fresh.append(text)
         self.full_times -= 1
         return 'Context limit reached.' if self.full_times else 'done'

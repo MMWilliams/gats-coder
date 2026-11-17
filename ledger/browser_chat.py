@@ -13,9 +13,10 @@ import re
 from urllib.parse import urlsplit
 
 from . import tui
-from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins
+from .browser import Browser, BrowserAgent, HostControlSignal, LocalOllama, prompt_logins, user_paths_in
 from .browser_credentials import canonical_origin
 from .browser_terminal import validate_completion_protocol
+CONTINUABLE_PAUSES = frozenset({'transcript_size', 'context_budget', 'tool_limit'})
 
 
 class BrowserRoutingUnavailable(RuntimeError):
@@ -234,7 +235,7 @@ class BrowserChat:
         except Exception as exc:
             raise RuntimeError(self.redact(str(exc))) from None
 
-    def ask(self, text, progress=None):
+    def ask(self, text, progress=None, user_text=None):
         self._check_host_control()
         if self._routed_text!=text:
             intent,_=self.route(text)
@@ -265,6 +266,7 @@ class BrowserChat:
             elif self._agent is None:self._start()
             self._pending_login=False;self._pending_request=''
             self.lastrequest=self.redact(text)
+            self._browser.user_paths=user_paths_in(user_text if user_text is not None else text)
             answer=self._agent.ask(self.redact(request),progress=progress)
             return self.redact(answer)
         except HostControlSignal:
@@ -280,12 +282,13 @@ class BrowserChat:
 
     def context_full(self):
         """The last request paused because its transcript reached the limit."""
-        return self._agent is not None and getattr(self._agent,'pause_reason',None)=='transcript_size'
+        # Budget stops, not failures: a fresh context continuing from the notes can finish.
+        return self._agent is not None and getattr(self._agent,'pause_reason',None) in CONTINUABLE_PAUSES
 
-    def continue_fresh(self, text, progress=None):
+    def continue_fresh(self, text, progress=None, user_text=None):
         """Start a fresh browser context on an already-routed browser task."""
         self.clear();self._routed_text=text;self.last_route='browser'
-        return self.ask(text,progress)
+        return self.ask(text,progress,user_text=user_text)
 
     def clear(self):
         try:self._reset_browser()

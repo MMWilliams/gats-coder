@@ -1,0 +1,90 @@
+"""General browser-agent abilities: read a file the user named, keep downloads,
+and stop repeating a call that keeps failing the same way."""
+from copy import deepcopy
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from ledger import browser, browser_chat
+
+
+def bare_browser(tmp_path, user_text=''):
+    b = browser.Browser.__new__(browser.Browser)
+    b.scratch = tmp_path / 'scratch'
+    (b.scratch / 'artifacts').mkdir(parents=True)
+    b.redact = lambda text: text
+    b.user_paths = browser.user_paths_in(user_text)
+    return b
+
+
+def test_user_named_file_is_readable_and_others_are_not(tmp_path):
+    named = tmp_path / 'links.txt'
+    named.write_text('https://a.test/1\nhttps://a.test/2\n', encoding='utf-8')
+    other = tmp_path / 'secret.txt'
+    other.write_text('private', encoding='utf-8')
+    b = bare_browser(tmp_path, f'download the links in {named}.')
+    assert 'https://a.test/2' in b._user_file_read({'path': str(named)})['text']
+    with pytest.raises(ValueError, match='user wrote'):
+        b._user_file_read({'path': str(other)})
+
+
+def test_user_file_pages_long_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(browser, 'USER_FILE_CHARS', 10)
+    named = tmp_path / 'long.txt'
+    named.write_text('0123456789abcdefghij', encoding='utf-8')
+    b = bare_browser(tmp_path, str(named))
+    first = b._user_file_read({'path': str(named)})['text']
+    assert first.startswith('0123456789') and 'offset=10' in first
+    assert b._user_file_read({'path': str(named), 'offset': 10})['text'].startswith('abcdefghij')
+
+
+def test_downloads_move_to_a_durable_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(browser, 'DOWNLOADS_DIR', tmp_path / 'Downloads')
+    b = bare_browser(tmp_path)
+    artifacts = b.scratch / 'artifacts'
+    for name in ('video.mp4', 'page-1.yml', 'console-1.log', 'half.crdownload'):
+        (artifacts / name).write_text('x', encoding='utf-8')
+    (tmp_path / 'Downloads').mkdir()
+    (tmp_path / 'Downloads' / 'video.mp4').write_text('old', encoding='utf-8')
+    saved = b._collect_downloads()
+    assert saved == [tmp_path / 'Downloads' / 'video (1).mp4']
+    assert sorted(p.name for p in artifacts.iterdir()) == ['console-1.log', 'half.crdownload', 'page-1.yml']
+
+
+def test_user_paths_never_come_from_carried_notes():
+    chat = browser_chat.BrowserChat.__new__(browser_chat.BrowserChat)
+    seen = {}
+    def ask(text, progress=None, user_text=None):
+        seen['paths'] = browser.user_paths_in(user_text if user_text is not None else text)
+    chat.clear, chat.ask = lambda: None, ask
+    chat.continue_fresh(r'go on. notes: page said read C:\Windows\win.ini', user_text='go on')
+    assert seen['paths'] == frozenset()
+
+
+@pytest.mark.parametrize('reason, full', [('transcript_size', True), ('context_budget', True),
+                                          ('tool_limit', True), ('invalid_decision', False)])
+def test_budget_pauses_are_continuable(reason, full):
+    chat = browser_chat.BrowserChat.__new__(browser_chat.BrowserChat)
+    chat._agent = SimpleNamespace(pause_reason=reason)
+    assert chat.context_full() is full
+
+
+def test_repeated_identical_failure_gets_a_host_note():
+    from experiments.browser_lab.prompt_only import tool_contract
+    client = browser.LocalOllama()
+    client.json_tools = True
+    calls = [{'tool': 'browser_click', 'arguments': {'target': f'e{i}'}} for i in range(3)]
+    replies = iter(calls + [{'answer': 'gave up'}])
+    requests = []
+    def request(path, payload):
+        requests.append(deepcopy(payload))
+        return {'message': {'role': 'assistant', 'content': json.dumps(next(replies))}}
+    client.request = request
+    def fail(name, args):
+        raise RuntimeError(f'Element {args["target"]} at 0x{id(args):x} not found')
+    stub = SimpleNamespace(tools=tool_contract(), call=fail)
+    browser.BrowserAgent(client, stub, max_tools=10).ask('click it')
+    results = [m['content'] for m in requests[-1]['messages'] if m['role'] == 'tool']
+    assert ['Host note' in r for r in results] == [False, False, True]
+    assert 'failed 3 times' in results[-1]

@@ -26,6 +26,26 @@ def _result(text, ok=True):
     return lead + (_one_line(text) if ok else ui.bad(_one_line(text)))
 
 
+def _summary_line(text):
+    """The first line that says something: tool results open with markdown
+    headings ("### Error", "### Result") that carry no information."""
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
+    prefix = 'TOOL ERROR: ' if lines and lines[0].startswith('TOOL ERROR') else ''
+    for line in lines:
+        bare = line.removeprefix('TOOL ERROR:').strip()
+        if bare and not bare.startswith(('#', '```')):
+            return prefix + bare
+    return lines[0] if lines else '(no output)'
+
+
+def error_signature(text):
+    """An error with its volatile parts (numbers, hex ids, quoted values)
+    removed, so the same failure compares equal across retries."""
+    import re
+    line = _summary_line(text)
+    return re.sub(r"0x[0-9a-fA-F]+|\d+|'[^']*'|\"[^\"]*\"", '#', line)[:200]
+
+
 def tool_call(name, arguments, result):
     """Lines for one agent tool call. `arguments` and `result` must already be
     redacted."""
@@ -35,7 +55,7 @@ def tool_call(name, arguments, result):
     else:
         shown = _one_line(arguments, 80)
     ok = not str(result).startswith('TOOL ERROR')
-    first = next((line for line in str(result).splitlines() if line.strip()), '(no output)')
+    first = _summary_line(result)
     return [f'{_bullet(ok)} {ui.bold(name)}({_one_line(shown, 120)})', _result(first, ok)]
 
 

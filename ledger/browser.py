@@ -1126,6 +1126,23 @@ IMAGE_TOOLS = [
         'asset_id': {'type': 'integer', 'minimum': 1}}, ['asset_id']),
 ]
 
+USER_FILE_TOOLS = [
+    function_tool('user_file_read', 'Read a local text file the user named by its full path in their own request. '
+                  'Only paths the user wrote can be read. Returns the text from offset; page with next_offset.', {
+        'path': {'type': 'string'}, 'offset': {'type': 'integer', 'minimum': 0}}, ['path']),
+]
+USER_FILE_CHARS = 20000
+REPEATED_FAILURE_LIMIT = 3
+# Windows (C:\...) or home-relative (~/...) paths, up to whitespace or a quote.
+_USER_PATH = re.compile(r'''(?:[A-Za-z]:[\\/]|~[\\/])[^\s"'<>|*?]+''')
+DOWNLOADS_DIR = Path.home() / 'Downloads' / 'ledger'
+
+
+def user_paths_in(text):
+    """Files the user named in their own words; the only ones user_file_read opens."""
+    return frozenset(Path(m.rstrip('.,;:)')).expanduser().resolve() for m in _USER_PATH.findall(str(text)))
+
+
 # Browser tools are unrestricted by topic. Node execution and arbitrary local
 # file upload are separate capabilities, outside this browser session's scope.
 EXCLUDED_TOOLS = {"browser_run_code", "browser_run_code_unsafe", "browser_install",
@@ -1234,7 +1251,7 @@ class Browser:
                             if t.name not in EXCLUDED_TOOLS}
             self.tools = [{"type": "function", "function": {
                 "name": t.name, "description": t.description,
-                "parameters": t.schema}} for t in self.offered.values()] + DATA_TOOLS + IMAGE_TOOLS + WORK_TOOLS
+                "parameters": t.schema}} for t in self.offered.values()] + DATA_TOOLS + IMAGE_TOOLS + WORK_TOOLS + USER_FILE_TOOLS
             for tool in self.tools:
                 if tool['function']['name'] == 'browser_fill_form':
                     tool['function']['description'] += (
@@ -1871,7 +1888,14 @@ class Browser:
         if not getattr(self, '_credential_mode', bool(getattr(self, 'logins', None))):
             if name in WORK_TOOL_NAMES:
                 return self._work_call(name, arguments)
-            return self._observe_for_work(name, self._call(name, arguments))
+            if name == 'user_file_read':
+                return self._observe_for_work(name, self._user_file_read(arguments))
+            result = self._call(name, arguments)
+            saved = self._collect_downloads()
+            if saved:
+                result = {**result, 'text': result['text'] + '\n### Downloads saved by Ledger\n'
+                          + ''.join(f'- {path}\n' for path in saved)}
+            return self._observe_for_work(name, result)
         try:
             allowed = LOGIN_UI_TOOLS | WORK_TOOL_NAMES | {'browser_credentials', 'browser_fill_credentials'}
             if name not in allowed:
@@ -1898,6 +1922,38 @@ class Browser:
             raise RuntimeError(message) from None
         finally:
             self._scrub_login_artifacts()
+
+    def _user_file_read(self, arguments):
+        path = Path(str(arguments.get('path', ''))).expanduser().resolve()
+        if path not in getattr(self, 'user_paths', frozenset()):
+            raise ValueError('Only a file whose full path the user wrote in their request can be read')
+        offset = arguments.get('offset', 0)
+        text = path.read_text(encoding='utf-8', errors='replace')
+        page = text[offset:offset + USER_FILE_CHARS]
+        more = offset + len(page) < len(text)
+        return {'text': self.redact(page) + (f'\n[more: call again with offset={offset + len(page)}]' if more
+                                             else '\n[end of file]')}
+
+    def _collect_downloads(self):
+        """Move finished browser downloads out of the session's temporary
+        folder (deleted on close) into DOWNLOADS_DIR, and return their paths."""
+        artifacts = getattr(self, 'scratch', None) and self.scratch / 'artifacts'
+        if not artifacts or not artifacts.is_dir():
+            return []
+        saved = []
+        for item in sorted(artifacts.iterdir()):
+            if (not item.is_file() or item.name.startswith(('page-', 'console-'))
+                    or item.suffix in ('.crdownload', '.tmp', '.part')):
+                continue
+            DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            target = DOWNLOADS_DIR / item.name
+            n = 1
+            while target.exists():
+                target = DOWNLOADS_DIR / f'{item.stem} ({n}){item.suffix}'
+                n += 1
+            shutil.move(str(item), str(target))
+            saved.append(target)
+        return saved
 
     @staticmethod
     def _check_login_navigation(url):
@@ -2532,6 +2588,7 @@ class BrowserAgent:
         # An explicit resume gets a new bounded attempt without retiring evidence
         # or resetting the provider epoch. Ordinary observations reset the streak.
         empty_read_signature, empty_read_count, empty_read_reminded = None, 0, False
+        failure_signature, failure_count = None, 0
         invalid_streak = 0
         while True:
             self._check_host_control()
@@ -2721,6 +2778,15 @@ class BrowserAgent:
                 if repaired and not terminal:
                     text += (f'\nHost note: your call was repaired before it ran ({repaired}). '
                              'Send it in the repaired form shown in your last message.')
+                # Outcome-based stuck detection (HARNESS_STUDY finding 1): the
+                # same tool failing the same way, however the arguments vary.
+                signature = (name, steplog.error_signature(text)) if text.startswith('TOOL ERROR') else None
+                failure_count = failure_count + 1 if signature and signature == failure_signature else int(bool(signature))
+                failure_signature = signature
+                if failure_count >= REPEATED_FAILURE_LIMIT and not terminal:
+                    text += (f'\nHost note: {name} has failed {failure_count} times in a row with this same '
+                             'error. Repeating it will not work. Use a different tool or approach, '
+                             'or finish and report the blocker.')
                 if accepted_terminal and text != result['text']:
                     accepted_terminal = False
                     result = {'text': 'TOOL ERROR: terminal receipt changed during redaction; decision not accepted'}

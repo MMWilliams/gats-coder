@@ -434,7 +434,8 @@ def dispatch(conv: Conversation, root: Path, line: str, *, input_fn=input,
                 if notes is not None and conv.carry_pending:
                     # First request after a clear: it starts from the session notes.
                     conv.carry_pending=False
-                    reply=redact(browser.continue_fresh(line+'\n\n'+notes.carryover(),progress=progress))
+                    reply=redact(browser.continue_fresh(line+'\n\n'+notes.carryover(),progress=progress,
+                                                        user_text=line))
                 else:
                     reply=redact(browser.ask(line,progress=progress))
                 for _ in range(AUTO_CONTINUES if notes is not None else 0):
@@ -442,7 +443,8 @@ def dispatch(conv: Conversation, root: Path, line: str, *, input_fn=input,
                         break
                     progress.log(ui.warn('● context full: clearing it and continuing from the session notes'))
                     reply=redact(browser.continue_fresh(
-                        'Continue this unfinished task: '+line+'\n\n'+notes.carryover(),progress=progress))
+                        'Continue this unfinished task: '+line+'\n\n'+notes.carryover(),progress=progress,
+                        user_text=line))
             output_fn(reply)
             _notify_completion(on_completion, 'browser', 'returned', reply)
             return True
