@@ -904,7 +904,36 @@ class WorkNotebook:
             raise ValueError('source_ids must be an ordered array of source IDs')
         result = method(**arguments)
         self._private(result)
+        if name in ('work_store', 'work_checkpoint'):
+            self.write_tracker()
         return result
+
+    @property
+    def tracker_path(self):
+        return self.path.parent / 'TRACKER.md'
+
+    def write_tracker(self):
+        """Mirror the model's plan to TRACKER.md for the operator to read.
+
+        The notebook stays the source of truth; this is a readable view of the
+        current scope's checklist and its latest checkpoint, rewritten whole.
+        """
+        marks = {'pending': '[ ]', 'in_progress': '[~]', 'done': '[x]', 'blocked': '[!]', 'uncertain': '[?]'}
+        with self._lock, self._db() as db:
+            records = [json.loads(row[0]) for row in db.execute(
+                'SELECT payload FROM work_records WHERE scope=? ORDER BY key', (self.scope,))]
+            row = db.execute('SELECT payload FROM work_checkpoints WHERE scope=? ORDER BY rowid DESC LIMIT 1',
+                             (self.scope,)).fetchone()
+        checkpoint = json.loads(row[0]) if row else None
+        counts = ', '.join(f'{sum(r["status"] == s for r in records)} {s}' for s in STATUSES)
+        lines = ['# Ledger task tracker', '', f'Updated {datetime.now().isoformat(timespec="seconds")}. {counts}.',
+                 'Written by the model; claims, not verified results.', '', '## Checklist', '']
+        lines += [f'- {marks[r["status"]]} {r["key"]}' + (f': {" ".join(r["note"].split())}' if r['note'] else '')
+                  for r in records] or ['(nothing stored yet)']
+        if checkpoint:
+            lines += ['', '## Latest checkpoint', '', checkpoint['summary'], '', '## Next step', '',
+                      checkpoint['next_step']]
+        self.tracker_path.write_text(self.redact('\n'.join(lines) + '\n'), encoding='utf-8')
 
     def close(self):
         with self._lock:

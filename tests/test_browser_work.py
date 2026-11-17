@@ -394,3 +394,17 @@ def test_first_valid_explicit_write_persists_scope_records_and_only_cited_source
         assert path.exists() and counts(path)['work_sources'] == 1
     with WorkNotebook(path, 'scope') as reopened:
         assert reopened.call('work_read', {})['records'][0]['fields']['Email'] == 'riley+west@directory.test'
+
+
+def test_tracker_file_mirrors_checklist_and_next_step(tmp_path):
+    path = tmp_path/'work.sqlite3'
+    with WorkNotebook(path, 'task-one') as work:
+        assert not work.tracker_path.exists()
+        work.call('work_store', {'records': [
+            {'key': 'plan/1-open-list', 'note': 'read the url list', 'status': 'in_progress', 'fields': [], 'evidence': []},
+            {'key': 'plan/2-download', 'note': '', 'status': 'pending', 'fields': [], 'evidence': []}]})
+        text = work.tracker_path.read_text(encoding='utf-8')
+        assert '- [~] plan/1-open-list: read the url list' in text and '- [ ] plan/2-download' in text
+        work.call('work_checkpoint', {'summary': 'List read.', 'next_step': 'Download item 2.'})
+        text = work.tracker_path.read_text(encoding='utf-8')
+        assert text.rstrip().endswith('Download item 2.') and '1 in_progress' in text
