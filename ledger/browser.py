@@ -1152,6 +1152,22 @@ _USER_PATH = re.compile(r'''(?:[A-Za-z]:[\\/]|~[\\/])[^\s"'<>|*?]+''')
 DOWNLOADS_DIR = Path.home() / 'Downloads' / 'ledger'
 
 
+def _contract_hint(schema):
+    """Say what a schema demands in words a small model can act on: required
+    fields, and the alternatives of an anyOf (e.g. one of two id lists)."""
+    parts = []
+    for node in ([schema] + list(schema.get('allOf', []))) if isinstance(schema, dict) else []:
+        if not isinstance(node, dict):
+            continue
+        if node.get('required'):
+            parts.append('Required: ' + ', '.join(node['required']) + '.')
+        options = [b['required'] for b in node.get('anyOf', []) if isinstance(b, dict) and b.get('required')]
+        if options:
+            parts.append('Also include at least one of: ' + ' or '.join(
+                ' + '.join(o) + ' (a non-empty list)' for o in options) + '.')
+    return ' '.join(parts) or 'Check the tool definition.'
+
+
 def user_paths_in(text):
     """Files the user named in their own words; the only ones user_file_read opens."""
     return frozenset(Path(m.rstrip('.,;:)')).expanduser().resolve() for m in _USER_PATH.findall(str(text)))
@@ -1342,7 +1358,8 @@ class Browser:
         checkpoint_contract = getattr(self, '_bound_work_checkpoint_contract', None)
         if (name == 'work_checkpoint' and checkpoint_contract is not None
                 and not _matches_tool_schema(arguments, checkpoint_contract)):
-            raise ValueError('Arguments are outside the caller-owned checkpoint contract')
+            raise ValueError('Arguments are outside the caller-owned checkpoint contract. '
+                             + _contract_hint(checkpoint_contract))
         if (name == 'work_checkpoint' and getattr(self, '_context_managed', False)
                 and getattr(self, '_work_observations', 0) > 0
                 and (not isinstance(arguments, dict)
@@ -2602,7 +2619,7 @@ class BrowserAgent:
         # An explicit resume gets a new bounded attempt without retiring evidence
         # or resetting the provider epoch. Ordinary observations reset the streak.
         empty_read_signature, empty_read_count, empty_read_reminded = None, 0, False
-        failure_signature, failure_count = None, 0
+        failure_signature, failure_count, stuck_on = None, 0, None
         invalid_streak = 0
         while True:
             self._check_host_control()
@@ -2797,7 +2814,9 @@ class BrowserAgent:
                 signature = (name, steplog.error_signature(text)) if text.startswith('TOOL ERROR') else None
                 failure_count = failure_count + 1 if signature and signature == failure_signature else int(bool(signature))
                 failure_signature = signature
-                if failure_count >= REPEATED_FAILURE_LIMIT and not terminal:
+                if failure_count >= 2 * REPEATED_FAILURE_LIMIT and not terminal:
+                    stuck_on = (name, failure_count, steplog.error_signature(text))
+                elif failure_count >= REPEATED_FAILURE_LIMIT and not terminal:
                     text += (f'\nHost note: {name} has failed {failure_count} times in a row with this same '
                              'error. Repeating it will not work. Use a different tool or approach, '
                              'or finish and report the blocker.')
@@ -2877,6 +2896,14 @@ class BrowserAgent:
                     reply = "Verified completion: " + str(evidence)
                     self.messages.append({"role": "assistant", "content": reply})
                     return reply
+            if stuck_on:
+                # Nudge, then halt (HARNESS_STUDY): say what is stuck instead
+                # of letting the loop run until the provider falls over.
+                self.exhausted = True
+                self.paused = True
+                self.pause_reason = 'repeated_failure'
+                return (f'Stopped: {stuck_on[0]} failed {stuck_on[1]} times in a row with the same error, '
+                        f'after a host note to change approach. Last error: {stuck_on[2]}')
             if invalid_streak >= 3:
                 self.exhausted = True
                 self.paused = True

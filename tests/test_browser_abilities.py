@@ -97,3 +97,23 @@ def test_context_window_is_the_models_full_length(monkeypatch):
     assert browser.context_window({}) == browser.BASE_CONTEXT_TOKENS
     monkeypatch.setenv('LEDGER_OLLAMA_NUM_CTX', '65536')
     assert browser.context_window({'model_info': {'qwen35.context_length': 262144}}) == 65536
+
+
+def test_identical_failures_halt_with_a_stated_reason():
+    from experiments.browser_lab.prompt_only import tool_contract
+    client = browser.LocalOllama()
+    client.json_tools = True
+    client.request = lambda path, payload: {'message': {'role': 'assistant', 'content': json.dumps(
+        {'tool': 'browser_click', 'arguments': {'target': 'e1'}})}}
+    def fail(name, args):
+        raise RuntimeError('Element not found')
+    agent = browser.BrowserAgent(client, SimpleNamespace(tools=tool_contract(), call=fail), max_tools=50)
+    reply = agent.ask('click it')
+    assert agent.pause_reason == 'repeated_failure' and 'browser_click failed 6 times' in reply
+
+
+def test_contract_hint_names_the_alternatives():
+    schema = {'type': 'object', 'required': ['summary', 'next_step'], 'anyOf': [
+        {'required': ['record_keys']}, {'required': ['source_ids']}]}
+    hint = browser._contract_hint(schema)
+    assert 'summary, next_step' in hint and 'record_keys (a non-empty list) or source_ids' in hint
