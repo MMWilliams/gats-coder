@@ -85,9 +85,8 @@ def test_repeated_identical_failure_gets_a_host_note():
         raise RuntimeError(f'Element {args["target"]} at 0x{id(args):x} not found')
     stub = SimpleNamespace(tools=tool_contract(), call=fail)
     browser.BrowserAgent(client, stub, max_tools=10).ask('click it')
-    results = [m['content'] for m in requests[-1]['messages'] if m['role'] == 'tool']
-    assert ['Host note' in r for r in results] == [False, False, True]
-    assert 'failed 3 times' in results[-1]
+    notices = [m['content'] for m in requests[-1]['messages'] if 'HOST NOTICE' in str(m.get('content'))]
+    assert len(notices) == 1 and 'failed 3 times' in notices[0] and 'repeated_failure' in notices[0]
 
 
 def test_context_window_is_the_models_full_length(monkeypatch):
@@ -109,7 +108,7 @@ def test_identical_failures_halt_with_a_stated_reason():
         raise RuntimeError('Element not found')
     agent = browser.BrowserAgent(client, SimpleNamespace(tools=tool_contract(), call=fail), max_tools=50)
     reply = agent.ask('click it')
-    assert agent.pause_reason == 'repeated_failure' and 'browser_click failed 6 times' in reply
+    assert agent.pause_reason == 'repeated_failure' and 'browser_click repeated 6 times' in reply
 
 
 def test_contract_hint_names_the_alternatives():
@@ -147,3 +146,24 @@ def test_other_server_errors_are_not_retried(monkeypatch):
     client.opener = Opener()
     with pytest.raises(RuntimeError, match='HTTP 500'):
         client.request('/api/tags')
+
+
+def test_identical_call_and_result_is_nudged():
+    from experiments.browser_lab.prompt_only import tool_contract
+    client = browser.LocalOllama()
+    client.json_tools = True
+    replies = iter([{'tool': 'browser_snapshot', 'arguments': {}}] * 3 + [{'answer': 'ok'}])
+    client.request = lambda path, payload: {'message': {'role': 'assistant', 'content': json.dumps(next(replies))},
+                                            'prompt_eval_count': 1500, 'eval_count': 20}
+    agent = browser.BrowserAgent(client, SimpleNamespace(tools=tool_contract(), call=lambda n, a: {'text': 'same page'}),
+                                 max_tools=50)
+    assert agent.ask('look') == 'ok'
+    notices = [m['content'] for m in agent.messages if 'HOST NOTICE' in str(m.get('content'))]
+    assert len(notices) == 1 and 'exact browser_snapshot call 3 times' in notices[0]
+    assert all(m['content'] == 'same page' for m in agent.messages if m.get('role') == 'tool')
+
+
+def test_usage_label_reports_running_tokens():
+    model = SimpleNamespace(usage={'in': 48210, 'out': 3100})
+    assert browser.ui.plain(browser._usage_label(model)).endswith('48.2k tokens in / 3.1k out')
+    assert browser._usage_label(SimpleNamespace()) == ''

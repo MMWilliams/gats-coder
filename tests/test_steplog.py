@@ -57,6 +57,7 @@ def test_browser_agent_logs_each_call():
     def report(text):
         labels.append(text)
     report.log = progress.log
+    report.update = report
     assert browser.BrowserAgent(client, stub, max_tools=5).ask('go', report) == 'ok'
     assert ui.plain(logged[0]).endswith('Open https://x.test') and ui.plain(logged[1]).endswith('Loaded X')
     assert any(label.startswith('model thinking') for label in labels)

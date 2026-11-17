@@ -27,7 +27,7 @@ import urllib.request
 from pathlib import Path
 
 from .mcp import MCPServer
-from . import steplog, toolrepair
+from . import steplog, toolrepair, ui
 from .browser_budget import (PreparedRequest, RequestBudget, ContextBudgetError,
                              ProviderContextRejection, parse_context_rejection, OLLAMA_GRAMMAR_POLICY,
                              readback_cap, RECOVERY_TOKENS)
@@ -787,6 +787,9 @@ class LocalOllama:
             value = self._open_surviving_runner_loss(req)
             if chat:
                 counts = {key: value.get(key) for key in ('prompt_eval_count', 'eval_count')} if isinstance(value, dict) else {}
+                usage = getattr(self, 'usage', None) or {'in': 0, 'out': 0}
+                self.usage = {'in': usage['in'] + (counts.get('prompt_eval_count') or 0),
+                              'out': usage['out'] + (counts.get('eval_count') or 0)}
                 if active:
                     # Preserve actual wire counters even if an outer metering
                     # wrapper subsequently rejects this response. Raw response
@@ -1171,9 +1174,19 @@ def context_window(info):
                if k.endswith('.context_length') and type(v) is int and v > 0]
     return max(trained) if trained else BASE_CONTEXT_TOKENS
 REPEATED_FAILURE_LIMIT = 3
+WORK_REFERENCE_TOOLS = frozenset({'work_read', 'work_checkpoints', 'work_source'})
 # Windows (C:\...) or home-relative (~/...) paths, up to whitespace or a quote.
 _USER_PATH = re.compile(r'''(?:[A-Za-z]:[\\/]|~[\\/])[^\s"'<>|*?]+''')
 DOWNLOADS_DIR = Path.home() / 'Downloads' / 'ledger'
+
+
+def _usage_label(model):
+    """' · 48.2k tokens in / 3.1k out' from the provider's running counts."""
+    usage = getattr(model, 'usage', None)
+    if not usage:
+        return ''
+    k = lambda n: f'{n / 1000:.1f}k' if n >= 1000 else str(n)
+    return f" {ui.SEP} {k(usage['in'])} tokens in / {k(usage['out'])} out"
 
 
 def _contract_hint(schema):
@@ -2645,12 +2658,16 @@ class BrowserAgent:
     def _run_request(self, progress=None):
         redact = getattr(self.browser, 'redact', lambda text: text)
         # Provider-level waits (a restarting model) appear in the step log too.
-        self.model.notice = getattr(progress, 'log', None)
+        try:
+            self.model.notice = getattr(progress, 'log', None)
+        except AttributeError:
+            pass  # a provider wrapper without settable attributes
         used = 0
         # An explicit resume gets a new bounded attempt without retiring evidence
         # or resetting the provider epoch. Ordinary observations reset the streak.
         empty_read_signature, empty_read_count, empty_read_reminded = None, 0, False
         failure_signature, failure_count, stuck_on = None, 0, None
+        call_signature, call_count, nudge = None, 0, None
         invalid_streak = 0
         while True:
             self._check_host_control()
@@ -2711,8 +2728,11 @@ class BrowserAgent:
                 return "Context limit reached. Use /clear and restate the remaining task; browser and datasets are still available."
             try:
                 self._check_host_control()
-                if progress:
-                    progress(f"model thinking (after {used} tool calls)")
+                # Label only: Progress.update renames the spinner and calls no
+                # host hooks, so a cancel still lands at the next dispatch.
+                label = getattr(progress, 'update', None)
+                if callable(label):
+                    label(f"model thinking {ui.SEP} {used} tool calls{_usage_label(self.model)}")
                 message = (self.model.chat(self.messages, tools, recovery=True) if self._provider_recovery
                            else self.model.chat(self.messages, tools))
             except ContextBudgetError:
@@ -2802,7 +2822,7 @@ class BrowserAgent:
                     used += 1
                     if progress:
                         try:
-                            progress(f"{used}/{self.max_tools}: {name}")
+                            progress(f"{used}/{self.max_tools}: {name}{_usage_label(self.model)}")
                         except HostControlSignal as signal:
                             self._record_host_interruption(signal, calls, call_index)
                             raise
@@ -2845,12 +2865,25 @@ class BrowserAgent:
                 signature = (name, steplog.error_signature(text)) if text.startswith('TOOL ERROR') else None
                 failure_count = failure_count + 1 if signature and signature == failure_signature else int(bool(signature))
                 failure_signature = signature
+                # Action and observation both unchanged (OpenHands' stuck
+                # pattern): nudge only. Polling a changing page never matches,
+                # and halting here would cut deliberate re-reads short.
+                same = (name, json.dumps(arguments, sort_keys=True, default=str), text)
+                call_count = call_count + 1 if same == call_signature else 1
+                call_signature = same
+                if (call_count >= REPEATED_FAILURE_LIMIT and not terminal and not signature
+                        and name != 'work_read'):  # work_read has its own repeated-read pause
+                    nudge = ('repeated_call', {'tool': name, 'times': call_count, 'instruction':
+                        f'You made this exact {name} call {call_count} times in a row and got the same '
+                        'result. It will not change. Use what it returned (for paged reads, continue '
+                        'at next_offset), or take a different action.'})
                 if failure_count >= 2 * REPEATED_FAILURE_LIMIT and not terminal:
-                    stuck_on = (name, failure_count, steplog.error_signature(text))
-                elif failure_count >= REPEATED_FAILURE_LIMIT and not terminal:
-                    text += (f'\nHost note: {name} has failed {failure_count} times in a row with this same '
-                             'error. Repeating it will not work. Use a different tool or approach, '
-                             'or finish and report the blocker.')
+                    stuck_on = (name, failure_count, 'same error: ' + steplog.error_signature(text))
+                elif (failure_count >= REPEATED_FAILURE_LIMIT and not terminal
+                      and name not in WORK_REFERENCE_TOOLS):  # these have their own 3-error pause
+                    nudge = ('repeated_failure', {'tool': name, 'times': failure_count, 'instruction':
+                        f'{name} has failed {failure_count} times in a row with the same error. Repeating '
+                        'it will not work. Use a different tool or approach, or finish and report the blocker.'})
                 if accepted_terminal and text != result['text']:
                     accepted_terminal = False
                     result = {'text': 'TOOL ERROR: terminal receipt changed during redaction; decision not accepted'}
@@ -2894,6 +2927,9 @@ class BrowserAgent:
                     self.terminal_call = deepcopy(call)
                     return json.dumps(self.terminal_decision, ensure_ascii=False)
             # All actual results in the batch are paired before host feedback.
+            if nudge:
+                self._append_host_notice(*nudge)
+                nudge = None
             if empty_read_count >= 3 and not empty_read_reminded:
                 self._append_host_notice('repeated_read', {'instruction':
                     'Host observation: at least three consecutive identical work_read calls '
@@ -2927,14 +2963,14 @@ class BrowserAgent:
                     reply = "Verified completion: " + str(evidence)
                     self.messages.append({"role": "assistant", "content": reply})
                     return reply
-            if stuck_on:
+            if stuck_on and used < self.max_tools:  # a reached tool cap reports itself
                 # Nudge, then halt (HARNESS_STUDY): say what is stuck instead
                 # of letting the loop run until the provider falls over.
                 self.exhausted = True
                 self.paused = True
                 self.pause_reason = 'repeated_failure'
-                return (f'Stopped: {stuck_on[0]} failed {stuck_on[1]} times in a row with the same error, '
-                        f'after a host note to change approach. Last error: {stuck_on[2]}')
+                return (f'Stopped: {stuck_on[0]} repeated {stuck_on[1]} times in a row ({stuck_on[2]}), '
+                        'after a host note to change approach.')
             if invalid_streak >= 3:
                 self.exhausted = True
                 self.paused = True
