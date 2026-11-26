@@ -380,7 +380,7 @@ def syntax_errors(files: list[tuple[str, str]]) -> list[str]:
                 try:
                     compile(body, rel, "exec")
                 except SyntaxError as e:
-                    errors.append(f"{rel}:{e.lineno}: {e.msg}")
+                    errors.append(f"{rel}:{e.lineno}: Python syntax error: {e.msg}")
             elif suffix == ".json":
                 try:
                     json.loads(body)
@@ -824,7 +824,7 @@ class AuthorPatchSkill:
                 failure = ("these files would not build; fix them and send "
                            "every file again in full:\n" + "\n".join(broken))
                 claims.append(f"attempt {attempt + 1}: {len(broken)} "
-                              "syntax/import error(s)")
+                              f"syntax/import error(s): {broken[0]}")
                 commands.append({"cmd": "syntax check", "exit": 1,
                                  "out": ctx.blobs.put(failure)})
                 continue
