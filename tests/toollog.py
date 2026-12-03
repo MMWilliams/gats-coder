@@ -90,7 +90,7 @@ def test_run_episode_persists_tool_log(tmp_path):
     class Progress:
         def __init__(self):
             self.tool_log = None
-        def __call__, self, text:
+        def __call__(self, text):
             pass
         def log(self, *args):
             loglines.append(args)
