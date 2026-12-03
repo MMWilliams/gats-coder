@@ -165,6 +165,19 @@ def child_works(*, parent_repo_root, parent_episode_dir, child_id,
     journal under the parent's ``.ledger``.
     """
     from .goal import GoalCompileError
+    child_dir = child_episode_dir(parent_episode_dir, child_id)
+    # Start the child from a clean slate: drop a stale target.txt from an
+    # earlier run, its journal, snapshots and any left-over worktree lock, so
+    # `patch.applied:target` reflects this run only.
+    import shutil as _shp
+    if child_dir.exists():
+        for _ in range(8):
+            try:
+                _shp.rmtree(child_dir)
+                break
+            except OSError:
+                import time as _t
+                _t.sleep(0.3)
     try:
         run_subagent(
             parent_repo_root=parent_repo_root,
