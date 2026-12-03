@@ -318,6 +318,31 @@ class ExecContext:
             except Exception:
                 pass
 
+    # A durable, append-only tool-call log (ledger/toollog.py) hangs here as
+    # ``progress.tool_log(call_id, name, arguments, result)`` so a tool call a
+    # skill made survives the episode on disk -- next to graph.sqlite -- where a
+    # process that resumes months later can read the tail without rebuilding it.
+    # ``progress.tool_log`` may be absent, so every attribute use is guarded.
+    @property
+    def tool_log(self):
+        return getattr(self.progress, "tool_log", None)
+
+    def record_tool(self, call_id: str = "", name: str = "",
+                    arguments=None, result="") -> None:
+        """Persist one tool call the way the ToolLog expects it.
+
+        ``record_tool`` is the durable counterpart of ``log``: ``log`` is the
+        live human line, this is the line that outlives the session. A tool
+        call that only ever printed would vanish when the episode ends; one
+        recorded here can be read back by a resumed run.
+        """
+        fn = self.tool_log
+        if callable(fn):
+            try:
+                fn(call_id, name, arguments or {}, result)
+            except Exception:
+                pass  # a broken logger must never fail an episode
+
 
 class Skill(Protocol):
     def run(self, ctx: ExecContext) -> SkillResult: ...
@@ -1024,6 +1049,13 @@ class RepoExecutor:
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 self.ctx.say(f"warning: no snapshot before {action_name}: {exc}")
         result = self.skills[action_name].run(self.ctx)
+        # Persist the call durably: the EXEC journal records what the skill
+        # did, this records how the model was *asked* (call id, name, args,
+        # result) so a resumed episode months later can read the last in-flight
+        # tool call directly off -- next to graph.sqlite -- without rebuilding.
+        self.ctx.record_tool(call_id=getattr(action, "call_id", ""),
+                             name=action_name, arguments=getattr(action, "arguments", None),
+                             result=result.model if getattr(result, "model", None) else "")
         if self.journal is not None:
             # `model` only when there was one: adding an empty field to
             # every EXEC would churn journals for the majority of actions
@@ -1419,10 +1451,16 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                       test_cache=test_cache,
                       queue_dir=queue_dir, applied_dir=applied_dir,
                       progress=progress, failures=failures,
-                      failures_path=failures_path, history_path=episode_dir / "suite_history.jsonl")
+                       failures_path=failures_path, history_path=episode_dir / "suite_history.jsonl")
     if resume:
         ctx.suite_evidence.update(resume_suite_evidence(episode_dir))
         ctx.product_concerns = resume_product_concerns(episode_dir)
+    # Hang the durable, append-only tool-call log on progress so every action
+    # the episode takes is recorded next to graph.sqlite (rather than only in
+    # the episode journal, which the thrown-away episode would otherwise lose)
+    # for a process that resumes months later.
+    from .toollog import attach as _attach_tool_log
+    _attach_tool_log(progress, episode_dir)
     brief = None
     if wants_brief:
         from .brief import load_brief, write_brief

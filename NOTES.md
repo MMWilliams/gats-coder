@@ -55,3 +55,14 @@ Verified with tests/test_leader.py:
 - git status/diff/log/show/add/reset/commit/check-out permitted.
 - Run: python -m pytest tests/test_leader.py -q  (target).
   python -m pytest tests/test_skills_llm.py -q  (skill).
+
+
+## TASK #5: durable tool-call log
+
+# TASK #5: durable tool-call log
+
+Plan: add ledger/toollog.py (ToolLog, append-only JSONL at episode_dir/tool_calls.jsonl)
+with a progress.tool_log(call_id, name, arguments, result) hook; wire it into
+executor.run_repo_episode so each agent tool call persists by id/name/call_id/results,
+and read it back in a test. Verify with python -m pytest tests/toollog.py -q and
+python -m pytest tests/test_executor.py -q.
