@@ -1,0 +1,19 @@
+﻿python.exe : Traceback (most recent call last):
+At line:2 char:1
++ & "C:\Users\reese\miniconda3\python.exe" probe_goals.py 2>&1 | Out-Fi ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\reese\gats-coder\probe_goals.py", line 65, in <module>
+    go(target_props, "create the target file target.txt with content hello")
+    ~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\probe_goals.py", line 30, in go
+    shutil.rmtree("arepo")
+    ~~~~~~~~~~~~~^^^^^^^^^
+  File "C:\Users\reese\miniconda3\Lib\shutil.py", line 780, in rmtree
+    onexc(os.lstat, path, err)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\miniconda3\Lib\shutil.py", line 778, in rmtree
+    st = os.lstat(path)
+FileNotFoundError: [WinError 2] The system cannot find the file specified: 'arepo'

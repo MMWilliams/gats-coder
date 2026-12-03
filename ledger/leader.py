@@ -101,7 +101,7 @@ def run_subagent(*, parent_repo_root, parent_episode_dir, child_id,
     if test_cmd is None:
         test_cmd = ["python", "-c", "import sys; sys.exit(0)"]
 
-    result, executor, episode_dir = run_repo_episode(
+    result, executor, _child_dir = run_repo_episode(
         parent_repo_root, work, goal, test_cmd,
         cfg=cfg, gate=gate,
         task_text=task_text, backend=backend,
@@ -118,7 +118,10 @@ def run_subagent(*, parent_repo_root, parent_episode_dir, child_id,
         mcp_config=mcp_config, required_patch_slot=required_patch_slot,
     )
     _protect_scratch(parent_episode_dir)
-    return result, executor, episode_dir
+    # The child's own episode files live in the child dir; the parent looks up
+    # the child's verdict there, so the parent's reported episode directory is
+    # its own -- read_child(parent_episode_dir, child_id) reaches the child.
+    return result, executor, parent_episode_dir
 
 
 def read_child(episode_dir: Path, child_id: str) -> dict:
@@ -185,4 +188,4 @@ def child_works(*, parent_repo_root, parent_episode_dir, child_id,
     except GoalCompileError:
         return False
     work = child_episode_dir(parent_episode_dir, child_id)
-    return read_child(work, child_id)["success"]
+    return read_child(parent_episode_dir, child_id)["success"]
