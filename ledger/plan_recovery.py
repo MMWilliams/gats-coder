@@ -158,23 +158,40 @@ class PlanRecovery:
 
     def read(self) -> Optional[PlanRecoveryPoint]:
         """Reload the most recently stored resume point."""
+        import sqlite3 as _sqlite
         con = connect(self.graph_path)
+        con.row_factory = _sqlite.Row
         try:
             con.execute(_table_sql("node"))
             con.execute(_table_sql("edge"))
             con.commit()
             cur = con.execute(
-                "SELECT * FROM edge ORDER BY edge_n DESC, edge_key DESC"
+                "SELECT * FROM edge ORDER BY edge_n DESC, edge_id DESC"
             ).fetchone()
         finally:
             con.close()
         if not cur:
             return None
-        out = PlanRecoveryPoint.from_dict(dict(cur))
-        if isinstance(out.next_props, (str, bytes)):
-            out.next_props = frozenset(
-                p for p in out.next_props.split("\n") if p)
-        out.next_props = frozenset(out.next_props)
+        row = dict(cur)
+        if not row.get("node"):
+            return None
+        endpoint = "success" if row.get("is_goal") else "stuck"
+        props_raw = row.get("next_props")
+        if isinstance(props_raw, (str, bytes)):
+            next_props = frozenset(
+                p for p in props_raw.split("\n") if p)
+        else:
+            next_props = frozenset(props_raw or [])
+        out = PlanRecoveryPoint(
+            node_key=row.get("node", ""),
+            edge_action=row.get("edge_action", ""),
+            next_node_key=row.get("next_node", ""),
+            layer=row.get("layer", ""),
+            p=float(row.get("p", 0.0) or 0.0),
+            next_props=next_props,
+            edge_n=int(row.get("edge_n", 0) or 0),
+            endpoint=endpoint,
+        )
         return out
 
 

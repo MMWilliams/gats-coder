@@ -1746,14 +1746,16 @@ def _write_resume_point(*, graph, graph_path, initial, final_props, goal,
     leaf_key = graph.ensure_node(frozenset(final_props))
     next_node_key, next_props, edge_action, p, layer, edge_n = (
         "", frozenset(), "", 0.0, "", 0)
-    # The successor edge that produced the leaf: any (leaf -> edge.v_key) edge
-    # in the persistent graph is a verified transition the child learned, so
-    # it is the resume point's "next" node + edge action with its EdgeStat.
+    # The last verified transition the child learned: any edge E in the
+    # persistent graph whose effect (E.v_key) is THIS run's leaf node, so the
+    # parent resumes by landing on that node and replaying the confirmed edge
+    # (with its EdgeStat) rather than re-planning. Keyed by the run's
+    # trajectory so a fresh run overwrites the previous child's row.
     for (u, action), est in graph.edges.items():
-        if u == leaf_key:
-            next_node_key, edge_action = est.v_key, action
+        if est.v_key == leaf_key:
+            edge_action = action
             p, layer, edge_n = est.p, est.layer, est.n
-            next_props = frozenset(graph.props_of(est.v_key))
+            next_node_key, next_props = est.v_key, frozenset(graph.props_of(est.v_key))
             break
     endpoint = "success" if success else "stuck"
     point = PlanRecoveryPoint(
@@ -1761,5 +1763,6 @@ def _write_resume_point(*, graph, graph_path, initial, final_props, goal,
         next_node_key=str(next_node_key),
         layer=layer, p=p, next_props=next_props,
         edge_n=edge_n, endpoint=endpoint)
-    store = PlanRecovery(str(graph_path / "recovery.sqlite"))
+    graph_path = Path(graph_path)
+    store = PlanRecovery(str(graph_path.parent / "recovery.sqlite"))
     return store.write(point)

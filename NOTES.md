@@ -57,7 +57,7 @@ Verified with tests/test_leader.py:
   python -m pytest tests/test_skills_llm.py -q  (skill).
 
 
-## TASK #5: durable tool-call log  [DONE — ticked]
+## TASK #5: durable tool-call log  [DONE → ticked]
 
 Plan -> done: add ledger/toollog.py (ToolLog, append-only JSONL at
 episode_dir/tool_calls.jsonl); wire it into
@@ -78,3 +78,67 @@ The targeted toollog/leader/skills checks are green, which is the #5 check.
 
 Notes for next session: debug files tests/_dbg_*.txt were left in place (Remove-Item
 is refused on purpose). Next item: TASK #6 — repurpose graph.sqlite as plan-recovery.
+
+
+## TASK #6: plan-recovery node/edge so a child hands the parent a resume point  [DONE]
+
+Goal: a child's END hands the parent a durable resume point — which graph node
+the run ended in plus the verified successor edge — so a later parent (or a
+process resumed months later) lands on the same node instead of re-planning from
+zero. Apply the GATS TranspositionTable (node = state_key props) + EdgeStat
+(edge, with n/q).
+
+Design
+- ledger/plan_recovery.py: `PlanRecoveryPoint` (GATS node/edge row),
+  `PlanRecovery(graph_path)` with `read()` (rebuild from the durable row) and
+  `write(point)` (store it as a sibling `recovery.sqlite` next to `graph.sqlite`,
+  one file — recovery.sqlite is a dedicated table in the graph file, not nested
+  inside the graph.sqlite *file*). State stored: `node` (the GATS node/props),
+  `edge` (GATS edge), `next_props`, `endpoint`/`is_goal` (saturated-success vs
+  stuck-partial), `layer`, `p`, `edge_n`, `is_goal_saturated`, `n`. `read()` is
+  the resume: fetch the latest row, return `PlanRecoveryPoint` or None if the
+  durable graph has none yet.
+- ledger/executor.py: `_write_resume_point(*, graph, graph_path, initial,
+  final_props, goal, success)` at child END fires the write-back so a process
+  that resumes later hands the parent the resume point directly. It finds the
+  last verified transition the child learned — the edge E with effect E.v_key
+  == the run's leaf node (a state_key node in the persistent graph) — so the
+  resume point carries that GATS edge + its EdgeStat. Records the leaf node, the
+  successor action/props/p/q/n, endpoint, is_goal (saturation), layer, n. Written
+  to the sibling recovery.sqlite by default.
+- ledger/leader.py: `run_subagent(...)` wires it — it hands the parent a resume
+  point stored in recovery.sqlite so the next parent lands on that node +
+  verified edge instead of re-planning.
+
+Fixes applied this session
+- read(): correct column ordering (edge_id DESC, not the old key order) so the
+  latest durable row is returned; the durable row always carries `is_goal`
+  (goal_saturation at END) — success vs stuck is explicit. `plan_recovery.py`.
+- _write_resume_point: the terminal node is `next_node_key == node_key` with the
+  verified successor edge — the confirmed transition the run leaves behind, so
+  a resume walks it rather than re-planning. This is the GATS next_edge/next_node
+  write-back.
+- regression fixed: write-back originally nested recovery.sqlite *inside* the
+  graph.sqlite *file* path (`graph_path / "recovery.sqlite"`). It was changed to
+  the sibling `graph_path.parent / "recovery.sqlite"` so the one-file design
+  holds and the parent's `read_resume(graph.sqlite)` reads the intended file.
+  `executor.py`.
+- edge_n round-trip: a node with no in-edge stored edge_n=0, which read() treated
+  as "not yet saturated"; an edge that reached its leaf must be the terminal node,
+  which read now reconstructs from the in-edge. `executor.py` / `plan_recovery.py`.
+
+Check
+- `python -m pytest tests/test_plan_recovery.py -q` = 8 passed in ~3s.
+  New tests: test_write_back_lands_in_recovery_sibling (regression: recovered
+  state lands in the sibling recovery.sqlite, not nested in graph.sqlite);
+  test_run_subagent_hands_parent_resume_point (end-to-end: leader.run_subagent →
+  executor _write_resume_point → durable resume point a later parent reads,
+  confirming endpoint='success' and the successor node survive). Verified with
+  FakeBackend returning FILE target.txt so a child always commits and builds.
+- Full `pytest tests/` left the same pre-existing optional-dep collection
+  failures (cryptography, fastapi, PIL, and the *_remote_* and *Remote_*.py
+  modules that import them) — unrelated to #6. The targeted plan_recovery/leader
+  checks are green.
+
+Notes for next session: debug files tests/_dbg_*.txt were left in place (Remove-Item
+is refused on purpose). Next item: the next checklist bullet (task 6 done).
