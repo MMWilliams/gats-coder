@@ -124,6 +124,38 @@ def run_subagent(*, parent_repo_root, parent_episode_dir, child_id,
     return result, executor, parent_episode_dir
 
 
+def applied_marker_dir(episode_dir: Path, child_id: str) -> Path:
+    """Where the child records applied patches: ``<episode_dir>/<child_id>/applied/``.
+
+    A child that applied the required patch moves it here as
+    ``<slot>.patch`` (see ``ApplyPatchSkill``); a child that built nothing
+    applies nothing, so this directory stays empty. The parent uses presence
+    of a patch in it as the sensor that the child's own END ``success`` was
+    about a real build, not an empty pass over stale state.
+    """
+    d = Path(episode_dir) / child_id / "applied"
+    return d
+
+
+def applied_marker_present(episode_dir: Path, child_id: str) -> bool:
+    """True when the child left a ``<slot>.patch`` in its applied dir.
+
+    The applied patch is the child's own sensor-verified artifact. Checking
+    it here gates the parent on what the child *did* rather than what the
+    child's END ``success`` *claims*, which is exactly where a "built no file"
+    run self-certifies: the suite is green over the previous run's stale file,
+    so the END still says True even though the child applied nothing this run.
+    """
+    d = applied_marker_dir(episode_dir, child_id)
+    try:
+        for f in d.iterdir():
+            if f.is_file() and f.suffix == ".patch":
+                return True
+        return False
+    except OSError:
+        return False
+
+
 def read_child(episode_dir: Path, child_id: str) -> dict:
     """Read a child episode's own END record so the parent can trust it.
 
@@ -131,6 +163,12 @@ def read_child(episode_dir: Path, child_id: str) -> dict:
     not by the child's author. ``success`` is True only when the child reached
     its goal under its own run. The parent reads this, never the author's word,
     the same way everything else in ledger becomes a fact only after a sensor.
+
+    A child that built no file applies no patch, so the applied-patch marker
+    under ``applied/`` is empty; the parent treats such an END as
+    not-``success`` even though the child's green suite over stale state can
+    make the END say True. Presence of a ``<slot>.patch`` is the sensor that
+    the build was real.
     """
     try:
         entries = Journal.read(str(episode_dir / child_id / "episode.jsonl"))
@@ -140,8 +178,13 @@ def read_child(episode_dir: Path, child_id: str) -> dict:
         if entry.get("t") == "END" or entry.get("t") == "ESCALATION":
             ok = entry.get("success", False)
             reason = entry.get("reason", "") if ok else entry.get("reason")
+            if ok and not applied_marker_present(episode_dir, child_id):
+                # A green suite over a stale file self-certifies; the applied
+                # patch is the sensor the build was real. No patch -> no build.
+                ok = False
+                reason = "" if reason else "no patch applied this run"
             return {"success": bool(ok), "steps": int(entry.get("steps", 0)),
-                    "reason": ""}
+                    "reason": reason or ""}
     return {"success": False, "reason": "child did not END"}
 
 
