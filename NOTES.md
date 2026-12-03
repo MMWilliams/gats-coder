@@ -19,6 +19,39 @@ Note: the subagent wiring TASK #2 needs `run_repo_episode` / `child_works`; the
 skill itself just needs to fit into skills_llm. Decided to add the skill class
 now and wire it in TASK #2.
 
+RESULT: `python -m pytest tests/test_skills_llm.py -q` = 34 passed. SubagentSkill
+is present in ledger/skills_llm.py.
+
 ## TASK #2: wire run_repo_episode/executor
 
+Wiring proven in tests/test_leader.py (child_episode_dir / new_subagent_id /
+run_subagent / child_works read_child). run_subagent defaults the subagent
+worktree to `<episode_dir>/<child_id>/worktree` when worktree is not supplied
+(leader.py:94). skill_overrides passes the AuthorPatch catalog through
+(leader.py:108).
+
 ## TASK #3: prove two children + child_works
+
+Verified with tests/test_leader.py:
+- test_builds_target_two_children: two children each build/commit to the same
+  target independently; parent asserts both END records are success.
+- test_child_works_true_when_file_built: child_works() True when the child built
+  its file, False when it produced no file.
+- The compiled goal `["repo.clean","tests.pass:unit","patch.applied:target"]`
+  makes the child's END `success` track whether it produced the patch: a real
+  file build is certified, "nothing"/"infeasible" are not.
+- Verified build cases: file->success=True, nothing->success=False,
+  infeasible->success=False (read_child returns {"success","steps","reason"}).
+- child_episode_dir returns a Path; new_subagent_id returns a str like
+  "agent-001"; run_subagent needs `gate=lambda *a, **k: True` (attended_gate
+  positional-arg error otherwise).
+- Verify with `python -m pytest tests/test_leader.py -q`; each test uses a fresh
+  per-run repo/worktree to avoid shared-state leakage between children.
+
+## Known state for the runner / next session
+
+- rm/Remove-Item not permitted -> leave untracked worktree noise; commit the
+  task files + test. Test artifacts: tests/test_leader.py, tests/_dbg.py.
+- git status/diff/log/show/add/reset/commit/check-out permitted.
+- Run: python -m pytest tests/test_leader.py -q  (target).
+  python -m pytest tests/test_skills_llm.py -q  (skill).
