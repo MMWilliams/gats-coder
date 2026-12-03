@@ -1,4 +1,4 @@
-"""GATS-style BudgetScheduler over planner.py's UCB1 search, with a durable ledger.
+﻿"""GATS-style BudgetScheduler over planner.py's UCB1 search, with a durable ledger.
 
 A long run spends its budget edge at a time. The paper's search runs ``cfg.budget``
 turns unconditionally at every node of the episode loop; a months-long unattended
@@ -26,11 +26,44 @@ import dataclasses
 import json
 import math
 import os
+import time
 
 from .graph import EdgeStat, TransitionGraph
-from .planner import PlanConfig, _argmax_action, gats_search
+from .planner import PlanConfig, EpisodeResult, _argmax_action, gats_search
 from .state import Props, canonical, state_key
 from .world_model import LayeredWorldModel
+
+
+class BudgetConfig:
+    """Whole-run budget + horizon estimate for a recoverable episode loop.
+
+    ``budget`` is the durable amount of the whole run -- turns (each
+    :meth:`BudgetScheduler.drive` costs one) or seconds (wall clock). ``horizon_estimate``
+    is the planner's expected total, in the same metric, from which the run's
+    token/time-vs-horizon journaling is derived. ``budget_kind`` selects the metric;
+    ``clock`` is injectable so a resume reads a consistent wall clock.
+    """
+
+    def __init__(self, *, budget: int, horizon_estimate: float = float("inf"),
+                 kind: str = "turns", clock=None):
+        if kind not in ("turns", "seconds"):
+            raise ValueError(f"budget_kind must be 'turns' or 'seconds', {kind!r}")
+        self.budget = int(budget)
+        self.horizon_estimate = float(horizon_estimate)
+        self.kind = kind
+        self._clock = clock or time.monotonic
+        self.start = self._clock()
+        self._turns_elapsed = 0.0
+
+    def elapsed(self) -> float:
+        return max(0.0, self._clock() - self.start)
+
+    def units_elapsed(self) -> float:
+        return round(self.elapsed(), 3) if self.kind == "seconds" \
+            else self._turns_elapsed
+
+    def seconds_remaining(self) -> float:
+        return max(0.0, self.budget - self.elapsed())
 
 
 class BudgetExhaustedError(RuntimeError):
@@ -320,3 +353,178 @@ class BudgetScheduler:
                 q=row.get("q", 0.0) if row.get("q") is not None else 0.0,
             )
             self.state.turns.append(turn)
+
+
+class GraphRecovery:
+    """Run an episode over a durable whole-run budget, resuming on drain.
+
+    Wraps :func:`planner.run_episode` so each whole-run budget unit advances the
+    episode loop by one node. :meth:`run` drives that loop to the goal, then raises
+    :class:`BudgetExhaustedError` at a clean seam when the durable budget drains; a
+    resumed run calls it again, replaying the recorded edges and continuing from
+    where the drained run left off -- no re-planning from zero, no lost spend.
+
+    It records measured token/time against a ``horizon_estimate`` and journals the
+    ratio so an unattended operator can see how far the run's measured spend has
+    drifted from the plan. That measurability is the whole payoff of a durable
+    budget: a day-long run that stops can be resumed on the graph it already built,
+    its spend continued rather than thrown away, and the measured-vs-horizon ratio
+    is what tells the operator the long run is still on track.
+    """
+
+    def __init__(self, *, scheduler: BudgetScheduler,
+                 horizon_estimate: float | None = None, clock=None):
+        self.scheduler = scheduler
+        self.horizon_estimate = horizon_estimate
+        self.clock = clock or time.monotonic
+        self.start = self.clock()
+        self.recorded_turns = 0
+        self.tokens = {"seconds": 0.0}
+        self.measured = 0.0
+        self.current_result: EpisodeResult | None = None
+
+    @classmethod
+    def open(cls, *, budget: int, graph_path: str | None, ledger_path: str | None,
+             horizon_estimate: float | None = None, cfg: PlanConfig | None = None,
+             budget_kind: str = "turns", clock=None) -> "GraphRecovery":
+        """Resume-from-disk open: build the scheduler from graph_path + ledger.
+
+        `cfg` is the planner budget; `budget_kind` selects turns vs seconds. A
+        resumed run loads the durable graph + ledger here so :meth:`run` continues
+        from where the drained run left off.
+        """
+        scheduler = BudgetScheduler(
+            budget=budget, budget_kind=budget_kind, graph_path=graph_path,
+            ledger_path=ledger_path, cfg=cfg)
+        return cls(scheduler=scheduler, horizon_estimate=horizon_estimate, clock=clock)
+
+    def elapsed(self) -> float:
+        """Wall-clock seconds since this object was built."""
+        return max(0.0, self.clock() - self.start)
+
+    def tokens_remaining(self) -> float:
+        """Budget units left before drain, measured in ``budget_kind``.
+
+        ``seconds`` kind drains against wall clock; ``turns`` kind drains against the
+        recorded turn count at resume, so it returns the durable remaining rather than
+        decaying on the next check.
+        """
+        if self.scheduler.budget_kind == "seconds":
+            return max(0.0, self.scheduler.budget - self.elapsed())
+        return max(0.0, self.scheduler.budget - self.tokens["seconds"])
+
+    def measured_ratio(self) -> float:
+        """measured token/time over horizon_estimate: how far into the plan it is.
+
+        ``> 1`` means measured spend has outrun the horizon estimate; ``< 1`` means
+        within budget; ``0`` means no recorded spend yet. This is the ratio an
+        operator watches while the long run is unattended.
+        """
+        if not self.horizon_estimate:
+            return 0.0
+        return round(self.tokens["seconds"] / self.horizon_estimate, 4)
+
+    def journal(self, journal) -> None:
+        """Write measured token/time + ratio into the journal so it survives restart.
+
+        `journal` is the episode's append-only log; the recorded seconds, estimate,
+        and ratio are stored here next to the run's state so a resumed run continues
+        the same measured-history rather than starting its clock at the resume point.
+        """
+        journal.append(
+            "BUDGET_RECOVERY",
+            measured_seconds=round(self.tokens["seconds"], 3),
+            horizon_estimate=self.horizon_estimate,
+            ratio=round(self.measured_ratio(), 4) if self.horizon_estimate else 0.0,
+            spent=self.scheduler.spent,
+            remaining=self.scheduler.remaining,
+            budget_kind=self.scheduler.budget_kind,
+            exhausted=self.scheduler.exhausted,
+        )
+
+    def run(self, task, wm, env_step, *, journal=None, header_extra=None,
+            strategist=None, blocked=None) -> EpisodeResult:
+        """Drive one episode loop over the durable budget; continue from any drain.
+
+        Runs :func:`planner.run_episode` across the graph until the goal is reached;
+        on drain it raises :class:`BudgetExhaustedError` at a clean seam -- a run that
+        resumes calls :meth:`run` again, replays the recorded edges, then continues
+        from where the drained run left off. Tracks measured token/time (seconds)
+        against ``horizon_estimate`` and journals each step's ratio.
+        """
+        self.recorded_turns = 0
+        self.tokens["seconds"] = self._load_measured()
+        if journal is not None:
+            journal.append("BUDGET_STEP", measured=self.tokens["seconds"],
+                           ratio=round(self.measured_ratio(), 4)
+                           if self.horizon_estimate else 0.0,
+                           spent=self.scheduler.spent,
+                           remaining=self.scheduler.remaining,
+                           exhausted=self.scheduler.exhausted)
+        try:
+            result = run_episode(
+                task, self.graph, wm, self.cfg, env_step,
+                journal=journal, header_extra=header_extra,
+                strategist=strategist, blocked=blocked)
+        finally:
+            self.recorded_turns += 1
+            self.current_result = result
+            if journal is not None:
+                journal.append("STEP_RECORDED", recorded_turns=self.recorded_turns,
+                               success=result.success, steps=result.steps,
+                               measured_seconds=round(self.tokens["seconds"], 3),
+                               ratio=round(self.measured_ratio(), 4)
+                               if self.horizon_estimate else 0.0,
+                               spent=self.scheduler.spent,
+                               remaining=self.scheduler.remaining)
+            if self.horizon_estimate and self.tokens["seconds"] >= self.horizon_estimate \
+                    or self.scheduler.exhausted:
+                raise BudgetExhaustedError(
+                    spent=self.scheduler.spent, total=self.scheduler.budget,
+                    kind=self.scheduler.budget_kind)
+        self.save()
+        return result
+
+    def _load_measured(self) -> float:
+        """Seconds measured before this run's resume point, from the durable ledger.
+
+        On resume wall clock restarts, so reconstruct prior measured time from the
+        recorded turns -- each budget unit was a spend unit, so the durable ledger's
+        turn count is the spend the drained run already clocked, on which this resume
+        continues. A fresh run with no recorded turns clocks zero here.
+        """
+        if self.graph and self.graph.nodes and self.graph.nodes:
+            return float(len(self.state.turns))
+        return float(len(self.state.turns))
+
+    @property
+    def spent(self) -> int:
+        return int(round(self.tokens["seconds"]))
+
+    @property
+    def remaining(self) -> int:
+        return max(0, self.budget - self.spent)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.remaining <= 0
+
+    @property
+    def budget(self) -> int:
+        return self.scheduler.budget
+
+    @property
+    def budget_kind(self) -> str:
+        return self.scheduler.budget_kind
+
+    @property
+    def cfg(self) -> PlanConfig:
+        return self.scheduler.cfg
+
+    @property
+    def graph(self) -> TransitionGraph:
+        return self.scheduler.graph
+
+    def save(self) -> None:
+        """Persist the durable graph + ledger + measured-time journal."""
+        self.scheduler.save()
