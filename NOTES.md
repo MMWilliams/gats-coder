@@ -48,6 +48,45 @@ Verified with tests/test_leader.py:
 - Verify with `python -m pytest tests/test_leader.py -q`; each test uses a fresh
   per-run repo/worktree to avoid shared-state leakage between children.
 
+## TASK #9: self-driving goal loop  [in progress]
+
+Plan -> done: add ledger/goal_loop.py with a GoalLoop over run_repo_episode.
+- GoalLoop(goal, task_id, root, cfg, *, max_episodes=10, memory_path, seed_graph_dir,
+  backend, gate, test_cmd, planner_cfg, run_kwargs). Reads the persistent digest
+  (read_digest at memory_path) + the durable graph (graph.sqlite) once, warms the
+  plan, then loops `while not digest.is_goal(goal) and episodes < max_episodes`:
+  name each episode `loop-NNN` under root/.ledger/episodes (n=1,2,... starting from
+  the digest's current task_id/episode counter), warm-start repo with seed_graph_path
+  = last episode's graph.sqlite so UCB1 plans on learned edges, not from zero; call
+  run_repo_episode(root, episode_dir, goal, test_cmd, seed_graph_path=..., ...);
+  fire memory.on_change(before=digest.what_is_true, after=result.final_props, goal,
+  next_action=next_edge, success) so the digest rolls forward (one plan-improvement);
+  loop until is_goal or budget. Each episode returns ExecutorOutcome with
+  .success/.final_props/.plan/.steps. Budget tracked explicitly (max_episodes) +
+  resumable (re-reads digest, so a stop/restart continues on the same goal, not re-
+  planning from zero). Returns the latest digest + a run log so the caller sees
+  `next`/`satisfied`.
+
+Warm-start: pass seed_graph_path=<prev episode graph.sqlite> to run_repo_episode so
+the persistent graph is loaded (not fresh); executor._write_resume_point then does
+graph write-back each episode. This IS the "warm-start graph between run 1 and run 2"
+check: run 1 builds the edge, run 2 reads the same graph.
+
+is_goal(goal) for a list[str] goal: add a helper in goal_loop or extend GoalDigest.
+GoalDigest.is_complete requires success; goal #9 wants a general subset check
+(goal ⊆ what_is_true). Add GoalDigest.is_goal(goal) -> bool = success AND
+all(g in what_is_true for g in goal). Keep is_complete as the narrow signal.
+
+Risks: run_repo_episode doesn't accept memory_path/on-change-param directly;
+GoalLoop wires MemoryLog(memory_path).on_change(...) itself after each run. Verify
+the exact memory_path location: it's root/.ledger/memory.jsonl (sibling of graph.sqlite
+which is episode_dir/../graph.sqlite per handoff; graph.sqlite is at root/.ledger/).
+Run goal_loop.run_goal() which wraps GoalLoop.run(). Live manual end-to-end on a small
+goal (FakeBackend-style).
+
+Check: `python -m pytest tests/test_goal_loop.py -q` green + a short live manual
+end-to-end run on a small goal.
+
 ## Known state for the runner / next session
 
 - rm/Remove-Item not permitted -> leave untracked worktree noise; commit the

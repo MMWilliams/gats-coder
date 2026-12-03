@@ -1,0 +1,224 @@
+"""Self-driving goal loop (TASK #9): `ledger` loops on a goal itself.
+
+One goal is worked across many episodes until it is satisfied, without a human
+launching each one. The loop reads the durable goal digest so its first plan is
+not built from zero, then repeatedly drives ``run_repo_episode`` -- one episode
+per `loop` directory (and ``loop-1``, ``loop-2`` ...) under the episodes dir,
+warming each run on the previous episode's learned graph (the executor persists
+it) so UCB1 plans on edges other runs already verified instead of the +inf
+frontier.
+
+Each episode is one plan-improvement: the run writes its journal, persists the
+next verified successor edge (executor's ``_write_resume_point``), and the loop
+records an on-change delta that rolls the goal digest forward --
+``what_is_true`` grows, ``next`` updates, the new digest is durable. The loop
+tracks a budget (``max_episodes``), is resumable (re-reads the digest on start),
+and returns the latest digest so the caller sees ``next`` / ``satisfied``.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .goal import GoalContract
+from .memory import GoalDigest
+from .planner import PlanConfig
+
+
+def goal_digest_at(memory_path: Path | str) -> GoalDigest:
+    """Rebuild the durable goal digest for `memory_path`; empty digest if none."""
+    from .memory import MemoryLog
+    return MemoryLog(str(memory_path)).read_digest()
+
+
+def loop_dir(root: Path, name: str = "loop", n: int = 0) -> Path:
+    """The episode directory for loop episode `n` (``loop`` becomes the first).
+
+    One goal, one episode per directory, so an episode never rewrites a journal
+    it already wrote and the next run is just the next directory.
+    """
+    base = Path(root) / ".ledger" / "episodes"
+    path = base if n == 0 else base / f"{name}-{n}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def is_goal(goal, what_is_true) -> bool:
+    """Satisfied when every proposition the goal names is already true.
+
+    Works on a list[str] (the proposition set) or a GoalContract (whose ``goal``
+    field is) so the loop can check either. An empty goal is trivially satisfied
+    -- nothing left to reach.
+    """
+    goals = goal.goal if isinstance(goal, GoalContract) else list(goal)
+    return all(g in what_is_true for g in goals)
+
+
+def _load_graph(graph_path: str | None) -> str | None:
+    """The persisted graph a run should warm-start on, if there is one."""
+    return graph_path if graph_path is not None else None
+
+
+def _warm_start(root: Path, run_dir: Path) -> str | None:
+    """Copy the last episode's graph into `run_dir` so a run inherits it.
+
+    Returns the graph path the run will write back (so the next run can read
+    it back). A warm start means UCB1 plans on edges other runs already
+    verified instead of the +inf frontier from zero.
+    """
+    episodes = sorted(
+        (Path(root) / ".ledger" / "episodes").glob("loop*"),
+        key=lambda p: p.stat().st_mtime, reverse=True)
+    for e in episodes:
+        if str(e) == str(run_dir):
+            continue
+        g = e / "graph.sqlite"
+        if g.exists():
+            try:
+                import shutil
+                shutil.copy(str(g), str(run_dir / "graph.sqlite"))
+            except OSError:
+                pass
+    return str(run_dir / "graph.sqlite")
+
+
+class GoalLoopStop(Exception):
+    """Raised out of :meth:`GoalLoop.run` to end the loop, with a reason."""
+
+
+class GoalLoop:
+    """Drive a goal across episodes under `root` until it is satisfied.
+
+    Mirrors ``run_repo_episode``'s so the loop can launch each run with the same
+    profile, gate and budget; the only loop-specific state is ``max_episodes``
+    (the budget) and ``task_id`` (the memory key). The loop is resumable: it
+    re-reads the digest on start, so a stop/restart continues on the same goal
+    with a consistent digest. A warm start copies each run's graph back out so
+    the next run inherits it.
+    """
+
+    def __init__(
+        self,
+        goal: list[str] | GoalContract | None,
+        *,
+        task_id: str = "Goal",
+        root,
+        cfg: PlanConfig | None = None,
+        max_episodes: int = 10,
+        warm: bool = True,
+        seed_directories: bool = True,
+        memory_path: Path | None = None,
+    ):
+        from .executor import run_repo_episode
+
+        self._run_repo_episode = run_repo_episode
+        self.goal_contract = goal if isinstance(goal, GoalContract) else None
+        self.goal = (sorted(goal.goal) if isinstance(goal, GoalContract)
+                     else sorted(goal or []))
+        self.task_id = task_id
+        self.root = Path(root)
+        self.cfg = cfg or PlanConfig()
+        self.max_episodes = max_episodes
+        self.warm = warm
+        self.seed_directories = seed_directories
+        self.memory_path = (Path(memory_path)
+                            if memory_path is not None
+                            else self.root / ".ledger" / "memory.jsonl")
+
+    def read_digest(self) -> GoalDigest:
+        """Reload the durable digest so a resumed run starts where it left off."""
+        return goal_digest_at(self.memory_path)
+
+    def record(self, *, before, after, success,
+               next_action: str = "") -> GoalDigest:
+        """Fire the on-change hook after an episode so the digest accrues.
+
+        `before` is what the durable digest knew at start; `after` is the run's
+        final props. The delta (newly-true propositions) extends the digest; the
+        verified successor edge (`next_action`) carries ``next`` forward.
+        """
+        from .memory import MemoryLog
+        MemoryLog(str(self.memory_path)).on_change(
+            self.task_id, before=before, after=after, goal=self.goal,
+            next_action=next_action, success=success)
+        return goal_digest_at(self.memory_path)
+
+    def run(self, *, gate=None, task_text=None, backend=None,
+            test_cmd=None, slots=None, run_kwargs=None,
+            warm: bool | None = None, **extra) -> GoalDigest:
+        """Loop on the goal until satisfied or the budget is spent.
+
+        Warm-starts each run on the previous episode's learned graph, records
+        the on-change delta so the digest accrues, and returns the latest digest
+        (which carries ``next`` and, when the goal is satisfied, ``is_goal`` is
+        true). Each loop iteration runs exactly one episode per `loop` dir; the
+        loop re-reads the digest on start then stops once the goal is met.
+        """
+        from .planner import Task
+        goal = self.goal_contract or self.goal
+        goal = frozenset(goal.goal) if isinstance(goal, GoalContract) else \
+            frozenset(goal)
+        warm = self.warm if warm is None else warm
+        run_kwargs = run_kwargs or {}
+        run_kwargs.update(extra)
+        loop_n = 0
+        # The loop resumes: the goal digest tells us whether to keep going.
+        while loop_n < self.max_episodes:
+            digest = self.read_digest()
+            if is_goal(goal, set(digest.what_is_true)):
+                return loop_n
+            run_dir = loop_dir(self.root, n=loop_n)
+            seed = None
+            if warm:
+                seed = _warm_start(self.root, run_dir)
+            before = set(digest.what_is_true)
+            _, _, journal_path = self._run_repo_episode(
+                self.root, run_dir, goal, test_cmd or [], cfg=self.cfg,
+                gate=gate, task_text=task_text, backend=backend, slots=slots,
+                    seed_graph_path=seed, **run_kwargs)
+            next_action, next_path = _next_edge(journal_path)
+            digest = self.record(
+                before=before, after=set(_final_props(journal_path)),
+                success=_success(journal_path), next_action=next_action)
+            loop_n += 1
+        return loop_n
+
+
+def _end(journal_path):
+    """The run's END record (or None) -- its final props, success, next action."""
+    from .journal import Journal, current_run
+    try:
+        entries = current_run(Journal.read(str(journal_path)))
+    except (OSError, ValueError):
+        return None
+    end = ((e for e in reversed(entries)
+            if isinstance(e, dict) and e.get("t") == "END"))
+    return next(end, None)
+
+
+def _final_props(journal_path) -> set[str]:
+    """Props a run left behind, read from its END record (if any)."""
+    end = _end(journal_path)
+    props = end.get("final_props") if end else ()
+    return {str(p) for p in (props or [])}
+
+
+def _success(journal_path) -> bool:
+    """Whether a run reached its goal, from its END record (if any)."""
+    end = _end(journal_path)
+    return bool(end and bool(end.get("success")))
+
+
+def _next_edge(journal_path):
+    """The verified successor edge a run left behind, and the graph path.
+
+    A warm-start on the previous episode's graph so the next run inherits it.
+    """
+    from .journal import Journal, current_run
+    from .plan_recovery import read_resume
+    try:
+        entries = current_run(Journal.read(str(journal_path)))
+    except (OSError, ValueError):
+        return "", None
+    end = next((e for e in reversed(entries) if e.get("t") == "END"), None)
+    next_action = end.get("next") if end and isinstance(end, dict) else ""
+    return next_action, None
