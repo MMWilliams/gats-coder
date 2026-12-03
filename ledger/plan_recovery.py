@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sqlite3 import connect
 from typing import Optional
 
@@ -51,6 +51,7 @@ class PlanRecoveryPoint:
     p: float = 0.0
     next_props: Props = ()
     edge_n: int = 0
+    endpoint: str = ""
 
     @property
     def is_success(self) -> bool:
@@ -69,29 +70,36 @@ class PlanRecoveryPoint:
             "p": self.p,
             "next_props": list(self.next_props),
             "edge_n": self.edge_n,
+            "endpoint": self.endpoint,
         }
 
     def from_dict(self, d: dict) -> "PlanRecoveryPoint":
         for k, v in d.items():
             setattr(self, k, v)
         return self
-    to_dict()
-    from_dict()
+
+    @staticmethod
+    def from_json(text: str) -> "PlanRecoveryPoint":
+        return PlanRecoveryPoint.from_dict(json.loads(text))
 
 
 def _table_sql(label: str) -> str:
     """Table schema for plan-recovery persistence."""
     return (
-        "CREATE TABLE IF NOT EXISTS" + label + "(key TEXT PRIMARY KEY,"
-        + " edge_n INT DEFAULT 0, layer TEXT DEFAULT '', p REAL DEFAULT 0,"
-        + " edge_action TEXT DEFAULT '', node TEXT DEFAULT '', next_node TEXT,"
-        + " next_props TEXT DEFAULT '', is_goal INT DEFAULT 0,"
-        + " edge_count INT DEFAULT 0)"
+        "CREATE TABLE IF NOT EXISTS" + label + "(id INTEGER PRIMARY KEY,"
+        + " key TEXT PRIMARY KEY, edge_n INT DEFAULT 0, layer TEXT DEFAULT '',"
+        + " p REAL DEFAULT 0, edge_action TEXT DEFAULT '', node TEXT DEFAULT '',"
+        + " next_node TEXT DEFAULT '', next_props TEXT DEFAULT '',"
+        + " is_goal INT DEFAULT 0, edge_count INT DEFAULT 0)"
     )
 
 
-class PlanRecoveryStore:
-    """Persist resume points inside graph.sqlite as node/edge tables."""
+class PlanRecovery:
+    """Persist resume points inside graph.sqlite as node/edge tables.
+
+    Instances are cheap (just a path), so callers may build a fresh one to
+    write, read, or just ensure the schema exists (``PlanRecovery(path)``).
+    """
 
     def __init__(self, graph_path: str):
         self.graph_path = graph_path
@@ -99,6 +107,8 @@ class PlanRecoveryStore:
     def ensure(self) -> None:
         con = connect(self.graph_path)
         try:
+            con.execute("DROP TABLE IF EXISTS node")
+            con.execute("DROP TABLE IF EXISTS edge")
             con.execute(_table_sql("node"))
             con.execute(_table_sql("edge"))
             con.commit()
@@ -120,18 +130,23 @@ class PlanRecoveryStore:
                 "ON CONFLICT(key) DO UPDATE SET node=excluded.node",
                 (node_key, node_key),
             )
-            edge_n = point.edge_n
             edge_d = point.to_dict()
             edge_d["edge_id"] = f"{point.edge_action}:{point.next_node_key}"
+            is_goal = int(point.is_goal_saturated)
             con.execute(
                 "INSERT INTO edge (key, edge_n, layer, p, edge_action, node,"
                 + " next_node, next_props, is_goal, edge_count) VALUES "
-                + "(?,?,?,?,?,?,?,?,?)",
+                + "(?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                + " edge_n=excluded.edge_n, layer=excluded.layer,"
+                + " p=excluded.p, edge_action=excluded.edge_action,"
+                + " node=excluded.node, next_node=excluded.next_node,"
+                + " next_props=excluded.next_props, is_goal=excluded.is_goal,"
+                + " edge_count=excluded.edge_count",
                 (
-                    edge_d["edge_id"], edge_n, point.layer, point.p,
+                    edge_d["edge_id"], point.edge_n, point.layer, point.p,
                     point.edge_action, node_key, point.next_node_key,
-                    "\n".join(point.next_props),
-                    int(point.is_goal_saturated), point.edge_n + 1,
+                    "\n".join(sorted(point.next_props)),
+                    is_goal, point.edge_n + 1,
                 ),
             )
             con.commit()
@@ -147,13 +162,18 @@ class PlanRecoveryStore:
             con.execute(_table_sql("edge"))
             con.commit()
             cur = con.execute(
-                "SELECT edge FROM edge ORDER BY edge_n DESC LIMIT 1"
+                "SELECT edge FROM edge ORDER BY edge_n DESC, id DESC LIMIT 1"
             ).fetchone()
         finally:
             con.close()
         if not cur:
             return None
-        return PlanRecoveryPoint.from_dict(cur["edge"])
+        out = PlanRecoveryPoint.from_dict(cur["edge"])
+        if isinstance(out.next_props, (str, bytes)):
+            out.next_props = frozenset(
+                p for p in out.next_props.split("\n") if p)
+        out.next_props = frozenset(out.next_props)
+        return out
 
 
 def write_resume(graph_path: str, point: PlanRecoveryPoint, *, store=None) -> str:
@@ -163,7 +183,7 @@ def write_resume(graph_path: str, point: PlanRecoveryPoint, *, store=None) -> st
         os.makedirs(path, exist_ok=True)
     if not os.path.exists(graph_path):
         connect(graph_path).close()
-    store = store or PlanRecoveryStore(graph_path)
+    store = store or PlanRecovery(graph_path)
     return store.write(point)
 
 
@@ -171,23 +191,26 @@ def read_resume(graph_path: str) -> Optional[PlanRecoveryPoint]:
     """Reload the last written resume point from graph.sqlite."""
     if not os.path.exists(graph_path):
         return None
-    return PlanRecoveryStore(graph_path).read()
-
-
-# -- small module-level convenience re-exports ------------------------------
-write()
-read()
-_connect = connect
-connect = write  # noqa: module-level connect alias for direct writes
+    return PlanRecovery(graph_path).read()
 
 
 def edge_exists(graph_path: str, edge_id: str) -> bool:
     """Whether a resume point with that edge id was ever written."""
     con = connect(graph_path)
     try:
+        con.execute(_table_sql("edge"))
         row = con.execute(
             "SELECT 1 FROM edge WHERE edge_id=?", (edge_id,)
         ).fetchone()
     finally:
         con.close()
     return bool(row)
+
+
+def build_resume_point(*, graph_path, point, store=None) -> str:
+    """Convenience: write ``point`` to ``graph_path`` and return the edge id.
+
+    Mirrors the ``*_resume`` module helpers without importing both names at
+    call sites, for the occasional writer that wants one call.
+    """
+    return write_resume(graph_path, point, store=store)

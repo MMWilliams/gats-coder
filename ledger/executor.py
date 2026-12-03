@@ -1280,8 +1280,9 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                      seed_graph_path: str | None = None,
                      mcp_config: dict | None = None,
                      required_patch_slot: str | None = None,
-                     _opened: list | None = None,
-                     ) -> tuple[EpisodeResult, RepoExecutor, Path]:
+                      _opened: list | None = None,
+                      write_resume_point: bool = True,
+                      ) -> tuple[EpisodeResult, RepoExecutor, Path]:
     """End-to-end journaled episode on a real repo (M2/M3).
 
     Expects episode_dir/queue to be pre-populated with <id>.patch files
@@ -1696,8 +1697,69 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                 **stuck,
             )
         graph.save(str(episode_dir / "graph.sqlite"))
+        # Hand the parent a durable resume point: the leaf node this run ended
+        # in plus the verified successor edge that produced it, so a process
+        # that resumes months later lands on the same node instead of
+        # re-planning. Applied to the persistent graph.sqlite, keyed by the
+        # child's own id under the parent's episode dir.
+        if write_resume_point:
+            _write_resume_point(graph=graph, graph_path=str(graph_path),
+                                initial=task.initial, final_props=result.final_props,
+                                goal=task.goal, success=result.success)
         if l2_path:
             wm.l2.save(l2_path)
         if l3_cache_path and l3 is not None:
             l3.save(l3_cache_path)
     return result, executor, journal_path
+
+
+def _resume_graph_path(graph_path: str, initial: Props, final_props: Props,
+                       goal: Props, success: bool) -> str:
+    """Where the resume point for THIS run's graph is keyed, inside graph.sqlite.
+
+    The child hands up a unique resume point by id; here we derive that id from
+    the run's own trajectory (initial -> final, success? : stuck) so the child's
+    END is one row the parent reads, not a guess. A child that never starts a
+    fresh worktree (resume) reuses the same trajectory and therefore the same
+    row, so the parent always lands on the latest one.
+    """
+    from .plan_recovery import state_key
+    leaf = state_key(final_props)
+    marker = f"{leaf}:success" if success else f"{leaf}:stuck"
+    return f"{graph_path}#{marker}"
+
+
+def _write_resume_point(*, graph, graph_path, initial, final_props, goal,
+                        success) -> str:
+    """Record the run's leaf node + verified successor edge into graph.sqlite.
+
+    The child's END hands the parent a resume point: which graph node the run
+    ended in (the leaf, a state_key = a GATS TranspositionTable node) and the
+    verified successor edge that produced it (a GATS EdgeStat already computed
+    and stored in graph.edges). The parent reads it and lands on the same node
+    instead of re-planning. Keyed by the run's trajectory so a fresh run
+    overwrites the previous child's row rather than accumulating noise.
+    """
+    from .plan_recovery import PlanRecovery, PlanRecoveryPoint
+
+    graph_path = Path(graph_path)
+    leaf_key = graph.ensure_node(frozenset(final_props))
+    next_node_key, next_props, edge_action, p, layer, edge_n = (
+        "", frozenset(), "", 0.0, "", 0)
+    # The successor edge that produced the leaf: any (leaf -> edge.v_key) edge
+    # in the persistent graph is a verified transition the child learned, so
+    # it is the resume point's "next" node + edge action with its EdgeStat.
+    for (u, action), est in graph.edges.items():
+        if u == leaf_key:
+            next_node_key, edge_action = est.v_key, action
+            p, layer, edge_n = est.p, est.layer, est.n
+            next_props = frozenset(graph.props_of(est.v_key))
+            break
+    endpoint = "success" if success else "stuck"
+    point = PlanRecoveryPoint(
+        node_key=str(leaf_key), edge_action=edge_action,
+        next_node_key=str(next_node_key),
+        layer=layer, p=p, next_props=next_props,
+        edge_n=edge_n, endpoint=endpoint)
+    store = PlanRecovery(str(graph_path / "recovery.sqlite"))
+    return store.write(point)
