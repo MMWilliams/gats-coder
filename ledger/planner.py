@@ -366,5 +366,6 @@ def run_episode(task: Task, graph: TransitionGraph, wm: LayeredWorldModel,
     )
     if journal is not None:
         journal.append("END", success=success, plan=plan, steps=len(plan),
-                       llm_planning_calls=result.llm_planning_calls)
+                       llm_planning_calls=result.llm_planning_calls,
+                       final_props=sorted(s))
     return result
