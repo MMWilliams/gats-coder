@@ -22,6 +22,7 @@ history: deterministic and idempotent.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -203,7 +204,16 @@ class BudgetScheduler:
         self.ledger_path = ledger_path or "scheduler_state.jsonl"
         self.ledger = BudgetLedger(self.ledger_path)
         self.state = self.ledger.load()
+        if self.state.budget != self.budget:
+            self.state.budget = self.budget
         self._edges: dict[tuple[str, str], SearchTurn] = {}
+        self.graph = self._load_graph()
+
+    def _load_graph(self) -> "TransitionGraph":
+        base = self.graph_path if self.graph_path else "graph.sqlite"
+        if base and isinstance(base, str) and os.path.exists(base):
+            return TransitionGraph.load(base)
+        return TransitionGraph()
 
     # -- accounting --------------------------------------------------------
     @property
@@ -273,12 +283,16 @@ class BudgetScheduler:
         self._replay_into(graph)
         if a_app is None:
             a_app = list(task.catalog)
+        if props is None:
+            props = task.initial
         cfg = self.cfg.copy() if hasattr(self.cfg, "copy") else self.cfg
-        cfg.budget = self._node_budget()
-        budget_offset = max(0, self.budget - len(self.turns()))
+        if not hasattr(cfg, "copy"):
+            cfg = dataclasses.replace(cfg, budget=self._node_budget())
+        else:
+            cfg.budget = self._node_budget()
         chosen, table = gats_search(
-            props, task.goal, task, graph, task.wm, cfg, value_cache,
-            list(a_app), budget_offset=budget_offset)
+            props, task.goal, task, graph or self.graph, task.wm, cfg, value_cache,
+            list(a_app))
         self._record(table, props, u_key, graph)
         self.save()
         if self.exhausted:
