@@ -86,8 +86,8 @@ class PlanRecoveryPoint:
 def _table_sql(label: str) -> str:
     """Table schema for plan-recovery persistence."""
     return (
-        "CREATE TABLE IF NOT EXISTS" + label + "(id INTEGER PRIMARY KEY,"
-        + " key TEXT PRIMARY KEY, edge_n INT DEFAULT 0, layer TEXT DEFAULT '',"
+        "CREATE TABLE IF NOT EXISTS " + label
+        + " (edge_id TEXT PRIMARY KEY, edge_n INT DEFAULT 0, layer TEXT DEFAULT '',"
         + " p REAL DEFAULT 0, edge_action TEXT DEFAULT '', node TEXT DEFAULT '',"
         + " next_node TEXT DEFAULT '', next_props TEXT DEFAULT '',"
         + " is_goal INT DEFAULT 0, edge_count INT DEFAULT 0)"
@@ -125,18 +125,20 @@ class PlanRecovery:
         node_key = point.node_key
         con = connect(self.graph_path)
         try:
+            edge_key = f"{node_key}:edge"
             con.execute(
-                "INSERT INTO node (key, node) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET node=excluded.node",
-                (node_key, node_key),
+                "INSERT INTO node (edge_id, node) VALUES (?, ?) "
+                "ON CONFLICT(edge_id) DO UPDATE SET node=excluded.node",
+                (edge_key, node_key),
             )
             edge_d = point.to_dict()
-            edge_d["edge_id"] = f"{point.edge_action}:{point.next_node_key}"
+            edge_id = f"{point.edge_action}:{point.next_node_key}"
+            edge_d["edge_id"] = edge_id
             is_goal = int(point.is_goal_saturated)
             con.execute(
-                "INSERT INTO edge (key, edge_n, layer, p, edge_action, node,"
+                "INSERT INTO edge (edge_id, edge_n, layer, p, edge_action, node,"
                 + " next_node, next_props, is_goal, edge_count) VALUES "
-                + "(?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                + "(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(edge_id) DO UPDATE SET"
                 + " edge_n=excluded.edge_n, layer=excluded.layer,"
                 + " p=excluded.p, edge_action=excluded.edge_action,"
                 + " node=excluded.node, next_node=excluded.next_node,"
@@ -162,13 +164,13 @@ class PlanRecovery:
             con.execute(_table_sql("edge"))
             con.commit()
             cur = con.execute(
-                "SELECT edge FROM edge ORDER BY edge_n DESC, id DESC LIMIT 1"
+                "SELECT * FROM edge ORDER BY edge_n DESC, edge_key DESC"
             ).fetchone()
         finally:
             con.close()
         if not cur:
             return None
-        out = PlanRecoveryPoint.from_dict(cur["edge"])
+        out = PlanRecoveryPoint.from_dict(dict(cur))
         if isinstance(out.next_props, (str, bytes)):
             out.next_props = frozenset(
                 p for p in out.next_props.split("\n") if p)
