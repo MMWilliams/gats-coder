@@ -1,0 +1,16 @@
+﻿python : <string>:1: SyntaxWarning: invalid escape sequence '\d'
+At line:1 char:1
++ python -c "import sys; sys.path.insert(0,'.'); exec(open('_t\debug_le ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (<string>:1: Syn...e sequence '\d':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+build=file success=True steps=5 reason=''
+  file: True
+file -> True
+build=nothing success=False steps=2 reason=''
+  file: False
+nothing -> False
+build=infeasible success=False steps=2 reason=''
+  file: False
+infeasible -> False
