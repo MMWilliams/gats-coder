@@ -1,53 +1,48 @@
-import json, subprocess, tempfile, sys
+import subprocess, tempfile, os, json, sys
 from pathlib import Path
-from ledger.llm import FakeBackend
+sys.path.insert(0, os.getcwd())
+from ledger.goal_loop import GoalLoop, is_goal, loop_dir
+from ledger.llm import FakeBackend, LLMBackend
 from ledger.planner import PlanConfig
-from ledger.executor import run_repo_episode
-from ledger.journal import Journal, current_run
+from ledger.journal import Journal
+from ledger.goal import goal_vocabulary
+from ledger import executor as ex
 
+TEST_CMD = ["python", "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
+MEMORY = "memory.jsonl"
 
-def _git_repo(p):
-    p.mkdir(exist_ok=True)
-    (p / ".gitignore").write_text("x")
-    for c in (["init", "-q"], ["config", "user.name", "test"],
-              ["config", "user.email", "t@t"], ["add", "-A"],
-              ["commit", "-q", "-m", "base"]):
-        subprocess.run(["git", *c], cwd=p, check=True)
-    (p / "target.txt").write_text("base")
-    return p
-
+def _git_repo(tmp_path):
+    repo = tmp_path / "repo"; repo.mkdir()
+    (repo / ".gitignore").write_text("*.pyc\n__pycache__/\n")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "test"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@test"], cwd=repo, check=True)
+    (repo / "target.txt").write_text("base\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=repo, check=True)
+    return repo
 
 def _respond(prompt):
     up = prompt.upper()
     if "GOAL" in up:
-        return json.dumps({"goal": ["a"], "rationale": "x"})
-    if "PROPOSE" in up:
-        return json.dumps([{"action": "Commit"}, {"action": "RunSuite"}])
+        return json.dumps({"goal": ["repo.clean","tests.pass:unit","patch.applied:target"],
+                           "rationale": "x"})
+    if "PROPOSE ACTIONS" in up or "PROPOSE" in up:
+        return json.dumps([{"action":"RunSuite"},{"action":"Commit"},{"action":"ApplyPatch:target"}])
     if "RunSuite" == prompt.strip().strip("[]{} \"").lower():
         return json.dumps({"ok": True})
-    return "FILE: x\n```\nx\n```\n"
+    return "FILE: target.txt\n```\nHello World\n```\n"
 
+cfg = PlanConfig(budget=10, max_steps=20)
+tmp = Path(tempfile.mkdtemp(prefix="gl-"))
+root = _git_repo(tmp)
+kw = {"gate": lambda *a, **k: True, "slots": ["target"],
+      "test_cmd": TEST_CMD, "backend": FakeBackend(_respond, id="fake")}
 
-tmp = Path(tempfile.mkdtemp()); root = _git_repo(tmp); cfg = PlanConfig()
-out = run_repo_episode(root, root / ".ledger/episodes/loop", ["a"], [],
-                       cfg=cfg, gate=lambda *a, **k: True,
-                       backend=FakeBackend(_respond), slots=["target"])
-jpath = out[2]
-entries = current_run(Journal.read(str(jpath)))
-lines = []
-lines.append('TOTAL ' + str(len(entries)))
-seen = []
-for e in entries:
-    if isinstance(e, dict):
-        if e.get("t") in ("BEGIN", "PLAN", "EXEC", "OBSERVE", "END"):
-            seen.append(e.get("t"))
-            lines.append(e.get("t"))
-            if e.get("t") == "END":
-                lines.append("FINAL_PROPS=" + str(e.get("final_props")))
-                lines.append("SUCCESS=" + str(e.get("success")))
-                lines.append("NEXT=" + str(e.get("next")))
-                lines.append("BUDGET=" + str({k: e[k] for k in e if k.startswith("budget")}))
-        seen.append(("END" == e.get("t"), list(e.keys())))
-
-with open("trace2_out.txt", "w", encoding="utf-8") as f:
-    f.write("\n".join(lines))
+# Single run_repo_episode call, test path, no task_text, goal passed directly, slots on.
+run_dir = loop_dir(root, n=0)
+goal = ["repo.clean","tests.pass:unit"]
+result, executor, jpath = ex.run_repo_episode(
+    root, run_dir, goal, cmd=TEST_CMD, cfg=cfg,
+    gate=lambda *a, **k: True, slots=["target"],
+    backend=FakeBackend _respond(id="fake"))
