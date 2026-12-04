@@ -1,58 +1,68 @@
-"""Trace one GoalLoop run to find the bug."""
-import copy, json, subprocess, sys, tempfile
+import subprocess, sys, json, time
 from pathlib import Path
+import tempfile
 
-sys.path.insert(0, "tests")
-from test_goal_loop import _git_repo, _respond  # noqa
-from ledger.goal_loop import GoalLoop, is_goal  # noqa
-from ledger.llm import FakeBackend  # noqa
-from ledger.planner import PlanConfig  # noqa
-from ledger.memory import MemoryLog  # noqa
+import ledger.goal_loop as gl
 
-TEST_CMD = ["python", "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
-MEMORY = "memory.jsonl"
+_orig_final_props = gl._final_props
+def traced_final_props(journal_path):
+    r = _orig_final_props(journal_path)
+    print("   [loop] final_props:", sorted(r))
+    return r
+gl._final_props = traced_final_props
 
+_orig_success = gl._success
+def traced_success(journal_path):
+    r = _orig_success(journal_path)
+    print("   [loop] success:", r, "next_action:", repr(gl._next_edge(journal_path)))
+    return r
+gl._success = traced_success
 
-def main():
-    tmp = Path(tempfile.mkdtemp())
-    root = _git_repo(tmp)
-    memory = str(root / ".ledger" / MEMORY)
-    goal = ["repo.clean", "tests.pass:unit", "patch.applied:target"]
-    cfg = PlanConfig()
-    goal_loop = GoalLoop(goal, task_id="goal", root=root, cfg=cfg, max_episodes=2,
-                         memory_path=memory)
-    run_kwargs = {
-        "gate": lambda *a, **k: True,
-        "slots": ["target"],
-        "test_cmd": TEST_CMD,
-        "backend": FakeBackend(_respond),
-    }
-    n1 = goal_loop.run(warm=True, **run_kwargs)
-    d = goal_loop.read_digest()
-    print("=== RUN warm=True run 1 (goal=%s) ===" % goal)
-    print("n1:", n1)
-    print("digest what_is_true:", sorted(d.what_is_true))
-    print("is_goal(goal=clean+tests):", is_goal(["repo.clean", "tests.pass:unit"], set(d.what_is_true)))
-    print("is_goal(all):", is_goal(goal, set(d.what_is_true)))
-    print("digest.next:", repr(d.next), "success:", d.success, "task_id:", d.task_id)
-    print("\n--- episodes/journal ---")
-    episodes = root / ".ledger" / "episodes"
-    for ep in sorted(episodes.glob("*"), key=lambda p: p.stat().st_mtime):
-        for jn in ep.glob("*.jsonl"):
-            lines = jn.read_text().splitlines()
-            print(f"--- {ep.name}/{jn.name} ({len(lines)} lines)")
-            for i, line in enumerate(lines):
-                try:
-                    parsed = json.loads(line)
-                    keys = {k: parsed[k] for k in parsed if k in ('t','final_props','success','next')}
-                    print("  ", json.dumps(keys))
-                except Exception as e:
-                    print("  ", line[:160])
-    print("\n--- memory.jsonl ---")
-    ml = MemoryLog(memory)
-    for i, e in enumerate(ml.entries()):
-        print(f"  [{i}] t={e.get('t')} task={e.get('task_id')} end={json.dumps(e.get('end',{}))[:200]}")
+sys.path.insert(0, "C:/Users/reese/gats-coder")
+from ledger.goal_loop import GoalLoop, is_goal
+from ledger.llm import FakeBackend
+from ledger.planner import PlanConfig
+from ledger.memory import MemoryLog
+from ledger.journal import Journal, current_run
 
+def _git_repo(tmp_path):
+    repo = tmp_path / "repo"; repo.mkdir()
+    (repo / ".gitignore").write_text("*.pyc\n__pycache__/\n")
+    subprocess.run(["git","init","-q"], cwd=repo, check=True)
+    subprocess.run(["git","config","user.name","test"], cwd=repo, check=True)
+    subprocess.run(["git","config","user.email","test@test"], cwd=repo, check=True)
+    (repo/"target.txt").write_text("base\n")
+    subprocess.run(["git","add","-A"], cwd=repo, check=True)
+    subprocess.run(["git","commit","-q","-m","base"], cwd=repo, check=True)
+    return repo
 
-if __name__ == "__main__":
-    main()
+def _respond(prompt):
+    if "GOAL" in prompt.upper():
+        return json.dumps({"goal":["repo.clean","tests.pass:unit","patch.applied:target"],"rationale":"write target.txt and commit it"})
+    if "PROPOSE ACTIONS" in prompt.upper() or "PROPOSE" in prompt.upper():
+        return json.dumps([{"action":"RunSuite"},{"action":"Commit"},{"action":"ApplyPatch:target"}])
+    if "RunSuite" == prompt.strip().strip("[]{} \"").lower():
+        return json.dumps({"ok":True})
+    return "FILE: target.txt\n```\nHello World\n```\n"
+
+def _loop_for(tmp_path, goal_props, *, max_episodes, cfg=None, backend=None):
+    root = _git_repo(tmp_path)
+    memory = str(root/".ledger"/"memory.jsonl")
+    backend = backend or FakeBackend(_respond)
+    goal = GoalLoop(goal_props, task_id="goal", root=root, cfg=cfg, max_episodes=max_episodes, memory_path=memory)
+    run_kwargs = {"gate":lambda *a,**k:True,"slots":["target"],"cfg":cfg,"test_cmd":["python","-m","pytest","-q","--no-header","-p","no:cacheprovider"],"backend":backend}
+    return goal, run_kwargs, root
+
+tmp = Path(tempfile.mkdtemp())
+cfg = PlanConfig()
+backend, _, root = _loop_for(tmp, ["repo.clean","tests.pass:unit","patch.applied:target"], max_episodes=2, cfg=cfg, backend=FakeBackend(_respond))
+goal = GoalLoop(["repo.clean","tests.pass:unit","patch.applied:target"], task_id="goal", root=root, cfg=cfg, max_episodes=2, memory_path=str(root/".ledger"/"memory.jsonl"))
+run_kwargs = {"gate":lambda *a,**k:True,"slots":["target"],"test_cmd":["python","-m","pytest","-q","--no-header","-p","no:cacheprovider"],"backend":FakeBackend(_respond)}
+t0=time.time()
+n1 = goal.run(warm=True, **run_kwargs)
+print("RUN finished at elapsed=%.1fs" % (time.time()-t0))
+print("n1=", n1, "type", type(n1).__name__)
+print("assert n1 >= 1:", n1 >= 1)
+d = goal.read_digest()
+print("read_digest:", d)
+print("is_goal(repo.clean+tests.pass)=", is_goal(["repo.clean","tests.pass:unit"], set(d.what_is_true)), "what_is_true=", sorted(d.what_is_true))

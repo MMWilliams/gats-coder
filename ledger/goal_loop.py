@@ -174,7 +174,7 @@ class GoalLoop:
                 self.root, run_dir, goal, test_cmd or [], cfg=self.cfg,
                 gate=gate, task_text=task_text, backend=backend, slots=slots,
                     seed_graph_path=seed, **run_kwargs)
-            next_action, next_path = _next_edge(journal_path)
+            next_action, _next_path = _next_edge(journal_path)
             digest = self.record(
                 before=before, after=set(_final_props(journal_path)),
                 success=_success(journal_path), next_action=next_action)
