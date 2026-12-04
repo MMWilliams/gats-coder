@@ -2,14 +2,15 @@ import subprocess, tempfile, os, json
 from pathlib import Path
 import sys
 sys.path.insert(0, os.getcwd())
-from ledger.goal_loop import GoalLoop, is_goal, loop_dir, _end, _final_props, _next_edge, _success
+from ledger.goal_loop import GoalLoop
 from ledger.llm import FakeBackend
 from ledger.planner import PlanConfig
-from ledger.executor import run_repo_episode
 from ledger.journal import Journal
+from ledger.goal_loop import loop_dir, _end
 
 TEST_CMD = ["python", "-m", "pytest", "-q", "--no-header", "-p", "no:cacheprovider"]
 MEMORY = "memory.jsonl"
+
 
 def _git_repo(tmp_path):
     repo = tmp_path / "repo"; repo.mkdir()
@@ -22,39 +23,40 @@ def _git_repo(tmp_path):
     subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=repo, check=True)
     return repo
 
+
 def _respond(prompt):
     up = prompt.upper()
     if "GOAL" in up:
         return json.dumps({"goal": ["repo.clean","tests.pass:unit","patch.applied:target"],
                            "rationale": "write target.txt and commit it"})
     if "PROPOSE ACTIONS" in up or "PROPOSE" in up:
-        return json.dumps([{"action":"RunSuite"},{"action":"Commit"},{"action":"ApplyPatch:target"}])
-    if "RunSuite" == prompt.strip().strip("[]{} \"").lower():
+        return json.dumps([{"action": "RunSuite"},
+                            {"action": "Commit"},
+                            {"action": "ApplyPatch:target"}])
+    n = prompt.strip().strip("[]{} \"").lower()
+    if n == "runsuite":
         return json.dumps({"ok": True})
     return "FILE: target.txt\n```\nHello World\n```\n"
 
-cfg = PlanConfig(budget=10, max_steps=20)
+
+cfg = PlanConfig()
 tmp = Path(tempfile.mkdtemp(prefix="gl-"))
 root = _git_repo(tmp)
 memory = str(root / ".ledger" / MEMORY)
-goal = GoalLoop(["repo.clean","tests.pass:unit","patch.applied:target"],
-                task_id="goal", root=root, cfg=cfg, max_episodes=1, memory_path=memory)
+goal = GoalLoop(["repo.clean", "tests.pass:unit", "patch.applied:target"],
+                task_id="goal", root=root, cfg=cfg, max_episodes=2,
+                memory_path=memory)
 run_kwargs = {
     "gate": lambda *a, **k: True,
     "slots": ["target"],
-    "task_text": "write target.txt and commit it",
     "test_cmd": TEST_CMD,
-    "backend": FakeBackend(_respond, id="fake"),
+    "backend": FakeBackend(_respond),
 }
 n1 = goal.run(warm=True, **run_kwargs)
 print("n1 =", n1)
-wd = loop_dir(root, n=0) / "worktree"
-print("worktree tree:", [str(p.relative_to(wd)) for p in wd.rglob("*")])
-jp = loop_dir(root, n=0) / "episode.jsonl"
-print("journal exists:", jp.exists())
-print("=== journal ===")
+ep0 = loop_dir(root, n=0)
+jp = ep0 / "episode.jsonl"
+print("=== journal loop ===")
 for e in Journal.read(str(jp)):
-    t = e.get("t")
-    if t in ("HEADER","PROPOSE","PLAN","OBSERVE","SUB","ESCALATION","END"):
-        print(t, json.dumps({k:v for k,v in e.items() if k not in ("table","plan")}, default=str)[:300])
-print("END:", json.dumps(_end(str(jp)), default=str))
+    print(e.get("t"), "->", json.dumps(e, default=str)[:500].replace("\n", " "))
+print("\nEND:", json.dumps(_end(str(jp)), default=str))
