@@ -153,7 +153,6 @@ class GoalLoop:
         true). Each loop iteration runs exactly one episode per `loop` dir; the
         loop re-reads the digest on start then stops once the goal is met.
         """
-        from .planner import Task
         goal = self.goal_contract or self.goal
         goal = frozenset(goal.goal) if isinstance(goal, GoalContract) else \
             frozenset(goal)
