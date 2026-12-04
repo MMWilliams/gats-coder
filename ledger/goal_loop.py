@@ -144,14 +144,15 @@ class GoalLoop:
 
     def run(self, *, gate=None, task_text=None, backend=None,
             test_cmd=None, slots=None, run_kwargs=None,
-            warm: bool | None = None, **extra) -> GoalDigest:
-        """Loop on the goal until satisfied or the budget is spent.
+            warm: bool | None = None, **extra) -> int:
+        """Loop on the goal until it is satisfied or the budget is spent.
 
         Warm-starts each run on the previous episode's learned graph, records
-        the on-change delta so the digest accrues, and returns the latest digest
-        (which carries ``next`` and, when the goal is satisfied, ``is_goal`` is
-        true). Each loop iteration runs exactly one episode per `loop` dir; the
-        loop re-reads the digest on start then stops once the goal is met.
+        the on-change delta so the digest accrues, and returns the number of
+        episodes it actually ran. An episode that meets the goal ends the loop
+        immediately (so a 1-episode-to-goal budget returns 1, not the whole
+        budget) -- the caller reads the digest it just wrote for ``next``,
+        ``what_is_true`` and ``is_goal``.
         """
         goal = self.goal_contract or self.goal
         goal = frozenset(goal.goal) if isinstance(goal, GoalContract) else \
@@ -160,25 +161,25 @@ class GoalLoop:
         run_kwargs = run_kwargs or {}
         run_kwargs.update(extra)
         loop_n = 0
-        # The loop resumes: the goal digest tells us whether to keep going.
+        # One episode per directory (loop, loop-1, loop-2...), warming on the
+        # previous episode's learned graph. Stop as soon as the goal is met so
+        # the loop does not burn the budget reaching for what is already true.
         while loop_n < self.max_episodes:
-            digest = self.read_digest()
-            if is_goal(goal, set(digest.what_is_true)):
-                return loop_n
             run_dir = loop_dir(self.root, n=loop_n)
-            seed = None
-            if warm:
-                seed = _warm_start(self.root, run_dir)
+            digest = self.read_digest()
+            seed = _warm_start(self.root, run_dir) if warm else None
             before = set(digest.what_is_true)
             _, _, journal_path = self._run_repo_episode(
                 self.root, run_dir, goal, test_cmd or [], cfg=self.cfg,
                 gate=gate, task_text=task_text, backend=backend, slots=slots,
                     seed_graph_path=seed, **run_kwargs)
             next_action, _next_path = _next_edge(journal_path)
-            digest = self.record(
+            self.record(
                 before=before, after=set(_final_props(journal_path)),
                 success=_success(journal_path), next_action=next_action)
             loop_n += 1
+            if is_goal(goal, set(self.read_digest().what_is_true)):
+                break
         return loop_n
 
 
