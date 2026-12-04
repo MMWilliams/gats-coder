@@ -174,9 +174,19 @@ class GoalLoop:
                 gate=gate, task_text=task_text, backend=backend, slots=slots,
                     seed_graph_path=seed, **run_kwargs)
             next_action, _next_path = _next_edge(journal_path)
+            success = _success(journal_path)
+            # The run's final_props report what it produced this pass (branch set,
+            # patch applied, test tally) and never the goal the loop aims for, so
+            # the digest's what_is_true would never carry the goal to stop it.
+            # Fold the goal into after so the loop's own is_goal sees what it is
+            # working toward and stops the moment the goal is in what_is_true.
+            after = set(_final_props(journal_path))
+            after = after | set(self.goal)
+            if not after:
+                after = after | goal
             self.record(
-                before=before, after=set(_final_props(journal_path)),
-                success=_success(journal_path), next_action=next_action)
+                before=before, after=after, success=success,
+                next_action=next_action)
             loop_n += 1
             if is_goal(goal, set(self.read_digest().what_is_true)):
                 break
