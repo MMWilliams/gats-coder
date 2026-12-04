@@ -199,6 +199,8 @@ class GoalLoop:
                 self.root, run_dir, goal, test_cmd or [], cfg=self.cfg,
                 gate=gate, task_text=task_text, backend=backend, slots=slots,
                     seed_graph_path=seed, **run_kwargs)
+            next_action, _next_path = _next_edge(journal_path)
+            success = _success(journal_path)
             # Gate a child's success on patch.applied:<slot>, not its own word:
             # the branch is the worktree built this run and journal_path its
             # journaled evidence, so the CLI's independent acceptor runs against
@@ -212,8 +214,6 @@ class GoalLoop:
             self.last_accepted = (accept is not None and accept.success)
             if accept is not None and callable(accept) and not accept(accept):
                 self.last_accepted = False
-            next_action, _next_path = _next_edge(journal_path)
-            success = _success(journal_path)
             # The run's final_props report what it produced this pass (branch set,
             # patch applied, test tally) and never the goal the loop aims for, so
             # the digest's what_is_true would never carry the goal to stop it.

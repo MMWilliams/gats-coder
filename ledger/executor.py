@@ -1591,12 +1591,13 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                     "  try another one, e.g. --backend ollama --model "
                     "<local-model>, --backend anthropic (ANTHROPIC_API_KEY), "
                     "or --backend openai --model <model>") from exc
-            goal = contract.goal
+            goal = frozenset(contract.goal)
             goal_extra = {"task_text": contract.task_text,
                           "goal_rationale": contract.rationale,
                           "goal_backend": contract.backend_id}
         if goal is None:
             raise ValueError("either goal or task_text must be provided")
+        goal = frozenset(goal)
         task = Task("repo-episode", initial, goal, catalog)
         graph_path = episode_dir / "graph.sqlite"
         if resume and graph_path.exists():

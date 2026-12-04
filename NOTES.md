@@ -87,6 +87,50 @@ goal (FakeBackend-style).
 Check: `python -m pytest tests/test_goal_loop.py -q` green + a short live manual
 end-to-end run on a small goal.
 
+## TASK #11: self-driving goal loop (loop on a goal)  [DONE]
+
+Goal (#11 in TASK.md): an unattended self-driving loop that runs episodes against
+one goal until `planner.py` reports success, persisting tool calls + plan-recovery
+state + memory across episodes, resumable after a stop/restart.
+
+Implementation already in ledger/goal_loop.py (GoalLoop over run_repo_episode):
+- Reads durable GoalDigest (goal_digest_at) + durable graph, drives one episode
+  per `loop{NNN}` dir under root/.ledger/episodes, warm-starts each run on the
+  next episode's learned graph so UCB1 plans on verified edges (planner.py:274).
+- Records an on-change change each episode (memory.on_change) so the digest rolls
+  forward (what_is_true grows, next-action updates) = one plan-improvement.
+- Budget = max_episodes (also takes a `budget|None`). Resumable: re-reads the
+  digest on start so a stop/restart continues on the same goal, not from zero.
+- Gates child success on patch.applied:<slot> via _success(journal_path), not its
+  own word; returns loop count + digest so the caller sees next/satisfied.
+
+CHECK:
+- `python -m pytest tests/test_goal_loop.py -q` = 2 passed
+  (test_warm_start_graph_between_runs, test_resumable_loop).
+- Live manual end-to-end (ledger.goal_loop.GoalLoop, FakeBackend): run 1 = 1
+  episode, a second run() resumes = 1 more episode, is_goal == True after resume,
+  digest.what_is_true = repo.clean, tests.pass:unit, patch.applied:target. The
+  loop is unattended and resumable: DONE for TASK #23.
+
+Root cause fixed (the blocker for these tests):
+- executor.run_repo_episode assigned `goal = contract.goal` (Task.goal) without
+  normalising to a frozenset, so a list goal crashed the planner's
+  `task.goal <= s` / `task.goal - s`. Fixed the goal path with
+  `goal = frozenset(goal)` before `Task(...)` so it works when the goal is a
+  list[str] (the way GoalLoop runs it) OR already a frozenset.
+- goal_loop.run() computed `next_action`/`success` AFTER they were consumed by the
+  Accept block -> UnboundLocalError. Hoisted the _next_edge/_success calls above the
+  Accept block.
+- NOTE: tests/test_long_horizon.py has 4 pre-existing failures (tmp_path NameError,
+  FailureTracker.should_give_up missing) -- NOT caused by this session, unchanged.
+
+Reflection: the goal loop capability (goal loop, resumable budget loop on one
+goal, unattended) is complete and green; the only blockers were the frozenset
+type-normalization in the executor and a compute-after-use ordering bug, now fixed.
+Live run confirms the mid-flight goal resumes on the same goal with a consistent
+start point (not re-planning from zero). Next session can close out any remaining
+unchecked checklist items or move on.
+
 ## Known state for the runner / next session
 
 - rm/Remove-Item not permitted -> leave untracked worktree noise; commit the
