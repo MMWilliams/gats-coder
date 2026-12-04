@@ -1,0 +1,20 @@
+﻿python : Traceback (most recent call last):
+At line:1 char:32
++ cd C:\Users\reese\gats-coder ; python trace3.py 2>&1 | Out-File -Enco ...
++                                ~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\reese\gats-coder\trace3.py", line 32, in <module>
+    out = run_repo_episode(root, root / ".ledger/episodes/loop", ["a"], [],
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\executor.py", line 1247, in run_repo_episode
+    return _run_repo_episode(*args, _opened=opened, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\executor.py", line 1654, in _run_repo_episode
+    result = run_episode(
+             ^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\planner.py", line 274, in run_episode
+    if task.goal <= s:
+       ^^^^^^^^^^^^^^
+TypeError: '<=' not supported between instances of 'list' and 'frozenset'
