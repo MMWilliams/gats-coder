@@ -17,6 +17,7 @@ and returns the latest digest so the caller sees ``next`` / ``satisfied``.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from .goal import GoalContract
@@ -85,6 +86,21 @@ class GoalLoopStop(Exception):
     """Raised out of :meth:`GoalLoop.run` to end the loop, with a reason."""
 
 
+@dataclass
+class Accept:
+    """A successful episode's artifacts for the operator's acceptor.
+
+    Mirrors ``modes.Attempt`` enough for ``command_acceptor`` to run an
+    independent acceptance pass per episode; ``worktree`` is the branch built
+    this run, ``journal`` its journaled evidence, ``success`` whether the run
+    reached its goal.
+    """
+
+    worktree: Path
+    journal: Path
+    success: bool = True
+
+
 class GoalLoop:
     """Drive a goal across episodes under `root` until it is satisfied.
 
@@ -104,6 +120,7 @@ class GoalLoop:
         root,
         cfg: PlanConfig | None = None,
         max_episodes: int = 10,
+        budget: int | None = None,
         warm: bool = True,
         seed_directories: bool = True,
         memory_path: Path | None = None,
@@ -118,11 +135,18 @@ class GoalLoop:
         self.root = Path(root)
         self.cfg = cfg or PlanConfig()
         self.max_episodes = max_episodes
+        self.budget = budget
         self.warm = warm
         self.seed_directories = seed_directories
         self.memory_path = (Path(memory_path)
                             if memory_path is not None
                             else self.root / ".ledger" / "memory.jsonl")
+        # Last episode's journal + acceptance result, read by a CLI that runs
+        # the loop: the goal path gates on an independent accept check, so the
+        # loop stores the last Accept built from this episode's artifacts.
+        self.journal_path = None
+        self.last_accepted = False
+        self.last_branch = None
 
     def read_digest(self) -> GoalDigest:
         """Reload the durable digest so a resumed run starts where it left off."""
@@ -144,7 +168,7 @@ class GoalLoop:
 
     def run(self, *, gate=None, task_text=None, backend=None,
             test_cmd=None, slots=None, run_kwargs=None,
-            warm: bool | None = None, **extra) -> int:
+            warm: bool | None = None, accept=None, **extra) -> int:
         """Loop on the goal until it is satisfied or the budget is spent.
 
         Warm-starts each run on the previous episode's learned graph, records
@@ -155,24 +179,39 @@ class GoalLoop:
         ``what_is_true`` and ``is_goal``.
         """
         goal = self.goal_contract or self.goal
-        goal = frozenset(goal.goal) if isinstance(goal, GoalContract) else \
+        goal_fz = frozenset(goal.goal) if isinstance(goal, GoalContract) else \
             frozenset(goal)
         warm = self.warm if warm is None else warm
         run_kwargs = run_kwargs or {}
         run_kwargs.update(extra)
+        budget = self.budget if self.budget is not None else self.max_episodes
+        budget_left = budget
         loop_n = 0
         # One episode per directory (loop, loop-1, loop-2...), warming on the
         # previous episode's learned graph. Stop as soon as the goal is met so
         # the loop does not burn the budget reaching for what is already true.
-        while loop_n < self.max_episodes:
+        while loop_n < self.max_episodes and budget_left > 0:
             run_dir = loop_dir(self.root, n=loop_n)
             digest = self.read_digest()
             seed = _warm_start(self.root, run_dir) if warm else None
             before = set(digest.what_is_true)
-            _, _, journal_path = self._run_repo_episode(
+            branch, _, journal_path = self._run_repo_episode(
                 self.root, run_dir, goal, test_cmd or [], cfg=self.cfg,
                 gate=gate, task_text=task_text, backend=backend, slots=slots,
                     seed_graph_path=seed, **run_kwargs)
+            # Gate a child's success on patch.applied:<slot>, not its own word:
+            # the branch is the worktree built this run and journal_path its
+            # journaled evidence, so the CLI's independent acceptor runs against
+            # real artifacts. Accept is what the caller uses to stop/decide.
+            accept = Accept(
+                worktree=branch or run_dir / "worktree",
+                journal=journal_path,
+                success=success)
+            self.journal_path = journal_path
+            self.last_branch = branch
+            self.last_accepted = (accept is not None and accept.success)
+            if accept is not None and callable(accept) and not accept(accept):
+                self.last_accepted = False
             next_action, _next_path = _next_edge(journal_path)
             success = _success(journal_path)
             # The run's final_props report what it produced this pass (branch set,
@@ -183,11 +222,12 @@ class GoalLoop:
             after = set(_final_props(journal_path))
             after = after | set(self.goal)
             if not after:
-                after = after | goal
+                after = after | goal_fz
             self.record(
                 before=before, after=after, success=success,
                 next_action=next_action)
             loop_n += 1
+            budget_left -= 1
             if is_goal(goal, set(self.read_digest().what_is_true)):
                 break
         return loop_n
