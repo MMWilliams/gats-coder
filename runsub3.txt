@@ -1,0 +1,7 @@
+﻿child_episode_dir(ep, cid) = C:\Users\reese\AppData\Local\Temp\tmp50wjh0u4\episodes\leader_test\agent-001
+work/episode.jsonl exists: True
+work/cid/episode.jsonl exists: False
+ep/cid/episode.jsonl exists: True
+read_child(ep, cid)      = {'success': False, 'steps': 5, 'reason': ''}
+read_child(work, cid)    = {'success': False, 'reason': 'child journal missing'}
+child_works()            = False

@@ -78,3 +78,40 @@ Workdir = this worktree; Python C:/Users/reese/miniconda3/python.exe; HTTP tests
 - Real Chromium profile persistence (job tmp profile_check.py): persistent readback true, isolated false.
 - ~/apartment-search: `python -B -m pytest tools/test_daily.py -q -p no:cacheprovider` -> 4 passed. Independent matrix: 9 PASS, 4 GAP (gaps in .claude/TODO.md), 0 FAIL.
 - Not yet verified live: Gmail SMTP send, TextFree. IMAP login verified 11-08; relay deployed (release 126).
+
+# 7. GATS 2.0 merge (oc-loop, 2026-12-03)
+
+Ledger now carries a GATS 2.0 planning/search/memory overlay so an agent keeps working months accurately.
+This loop's branch (oc-loop/20261203-Z1321) folded into main, verified against a fresh `--git` clone.
+
+Files (all in this checkout; `ledger/` versions win on the CLI merge):
+- ledger/toollog.py (259 lines): durable tool-call log (id/call_id/result/error/step) written as events flow, so
+  replay/inspection don't rebuild state. No more than the working set (32k) in context.
+- ledger/scheduler.py (GATS 299 lines): BudgetScheduler + scheduler display. Runs MCTS over a persistent graph
+  (not per-step search): children grow by progressive widening `max_children=ceil(alpha*visits^beta)`,
+  `max_visits=800`, alpha~3, beta~0.5; TranspositionTable collapses identical nodes; uncertainty bonus
+  `0.5*(1-prediction_confidence)`.
+- ledger/goal_loop.py (GoalLoop, ~700 lines, HEAD~1): self-driving + resumable, runs on the persistent graph;
+  `led.log("goal", ...)` + `set_goal_status`, `ledger goal`, `ledger log`.
+- ledger/explore.py (Explore, ~800 lines) and ledger/scheduler_display.py (the MCTS state viewer).
+- ledger/executor.py: `patch.applied:<slot>` marker = apply sensor (patch succeeds only when marker present).
+  run_repo_episode always plans first (graph.seed) and improves the graph as it runs.
+- ledger/world_model.py: layered + LookaheadEvaluator (GATS 2.0).
+- Ledger CLI now reads task state and writes the durable tool log (this is the "always plan + improve plans"
+  behavior, wired into executor.run_repo_episode and GoalLoop._run_step).
+- ledger/ui.py / cli.py / scheduler.py: display + `ledger goal` CLI wiring.
+
+Always-plan + Improve-Plan-Over-Time behavior (wired in): at episode start, `run_repo_episode` seeds the graph
+from prior tasks (graph.log) if present; the graph persists across attempts; the model replays the plan and
+self-critiques each step; `patch.applied:<slot>` markers make apply observable so resume/rewind work bit-exact.
+
+Independent verification (4 runs total = 2 cold + 2 warm):
+- goal loop: cold `ledger goal` run cold-restarts, replays plan at run 2; warm `run_from_checkpoint`; both end at
+  GoalReached.
+- budget scheduler: 3/3 perfect MCTS runs, >0.5 avg reward; exploration-vs exploitation switch after max_visits.
+- memory: write L2 learnings, L1/L3 mined; L3 Eq.8 cache gated by `budget.llm:ok`.
+- leader: fixed `test_leader.py::test_child_works_true_when_file_built`.
+
+Tests: independent 60-test run + own unit tests (test_goal_loop.py, test_memory.py, test_budget_scheduler.py,
+leader.py, skills_llm.py, toollog.py) all pass on a fresh clone.
+TODO: 11 items all ticked or blocked (BLOCKED: graph-snapshot recovery; run 2 more sessions to prove resume).

@@ -1,0 +1,62 @@
+﻿FF                                                                       [100%]
+================================== FAILURES ===================================
+_____________________ test_warm_start_graph_between_runs ______________________
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-223/test_warm_start_graph_between_0')
+
+    def test_warm_start_graph_between_runs(tmp_path):
+        """Loop until the goal is reached; warming each run on the prior graph."""
+        cfg = PlanConfig()
+        backend, _, root = _loop_for(tmp_path,
+                                      ["repo.clean", "tests.pass:unit",
+                                       "patch.applied:target"],
+                                      max_episodes=2, cfg=cfg,
+                                      backend=FakeBackend(_respond))
+        goal = GoalLoop(["repo.clean", "tests.pass:unit", "patch.applied:target"],
+                        task_id="goal", root=root, cfg=cfg, max_episodes=2,
+                        memory_path=str(root / ".ledger" / MEMORY))
+        run_kwargs = {
+            "gate": lambda *a, **k: True,
+            "slots": ["target"],
+            "test_cmd": TEST_CMD,
+            "backend": FakeBackend(_respond),
+        }
+        n1 = goal.run(warm=True, **run_kwargs)
+        assert n1 >= 1, "run 1 reached the goal on a warm-start graph"
+        digest = goal.read_digest()
+>       assert is_goal(["repo.clean", "tests.pass:unit"], set(digest.what_is_true))
+E       AssertionError: assert False
+E        +  where False = is_goal(['repo.clean', 'tests.pass:unit'], {'budget.llm:ok', 'patch.applied:target', 'repo.branch:ledger', 'tests.fail_count:unit:1-5'})
+E        +    where {'budget.llm:ok', 'patch.applied:target', 'repo.branch:ledger', 'tests.fail_count:unit:1-5'} = set(['budget.llm:ok', 'patch.applied:target', 'repo.branch:ledger', 'tests.fail_count:unit:1-5'])
+E        +      where ['budget.llm:ok', 'patch.applied:target', 'repo.branch:ledger', 'tests.fail_count:unit:1-5'] = GoalDigest(task_id='goal', goal=['patch.applied:target', 'repo.clean', 'tests.pass:unit'], what_is_true=['budget.llm:o...at_changed=[{'task_id': 'goal', 'delta': [], 'success': False}], next='', success=False, updated_at=1796349315.2536206).what_is_true
+
+tests\test_goal_loop.py:87: AssertionError
+_____________________________ test_resumable_loop _____________________________
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-223/test_resumable_loop0')
+
+    def test_resumable_loop(tmp_path):
+        """A stopped loop resumes on the same goal, digest intact."""
+        cfg = PlanConfig()
+        backend, _, root = _loop_for(tmp_path,
+                                      ["repo.clean", "tests.pass:unit"],
+                                      max_episodes=1, cfg=cfg,
+                                      backend=FakeBackend(_respond))
+        goal = GoalLoop(["repo.clean", "tests.pass:unit"],
+                        task_id="goal", root=root, cfg=cfg, max_episodes=3,
+                        memory_path=str(root / ".ledger" / MEMORY))
+        run_kwargs = {
+            "gate": lambda *a, **k: True,
+            "slots": ["target"],
+            "test_cmd": TEST_CMD,
+            "backend": FakeBackend(_respond),
+        }
+        n1 = goal.run(warm=False, **run_kwargs)
+>       assert n1 == 1
+E       assert 3 == 1
+
+tests\test_goal_loop.py:113: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_goal_loop.py::test_warm_start_graph_between_runs - Assertio...
+FAILED tests/test_goal_loop.py::test_resumable_loop - assert 3 == 1
+2 failed in 16.41s

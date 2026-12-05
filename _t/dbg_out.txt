@@ -1,0 +1,10 @@
+﻿python : Traceback (most recent call last):
+At line:1 char:31
++ cd C:\Users\reese\gats-coder; python _t\debug_lead.py 2>&1 | Out-File ...
++                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\reese\gats-coder\_t\debug_lead.py", line 4, in <module>
+    from ledger.leader import (
+ModuleNotFoundError: No module named 'ledger'

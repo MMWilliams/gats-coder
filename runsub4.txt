@@ -1,0 +1,27 @@
+﻿journal: C:\Users\reese\AppData\Local\Temp\tmpum7xcgjo\episodes\leader_test\agent-001\episode.jsonl
+  t=HEADER ok=None reason=null
+  t=PLAN ok=None reason=null
+  t=GATE ok=None reason=null
+  t=EXEC ok=None reason=null
+  t=OBSERVE ok=None reason=null
+  t=PLAN ok=None reason=null
+  t=GATE ok=None reason=null
+  t=EXEC ok=None reason=null
+  t=OBSERVE ok=None reason=null
+  t=PLAN ok=None reason=null
+  t=GATE ok=None reason=null
+  t=EXEC ok=None reason=null
+  t=OBSERVE ok=None reason=null
+  t=PLAN ok=None reason=null
+  t=GATE ok=None reason=null
+  t=EXEC ok=None reason=null
+  t=OBSERVE ok=None reason=null
+  t=PLAN ok=None reason=null
+  t=GATE ok=None reason=null
+  t=EXEC ok=None reason=null
+  t=OBSERVE ok=None reason=null
+  t=END ok=False reason=null
+  t=ESCALATION ok=None reason="no_path"
+worktree target.txt exists: True
+read_child(ep,cid): {'success': False, 'steps': 5, 'reason': ''}
+child_works(): False

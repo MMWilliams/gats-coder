@@ -1,0 +1,32 @@
+{
+  "warm": {
+    "name": "warm",
+    "n": 2,
+    "what_is_true": [
+      "budget.llm:ok",
+      "patch.applied:target",
+      "repo.branch:ledger",
+      "tests.fail_count:unit:1-5"
+    ],
+    "success": false,
+    "is_goal_2": false,
+    "is_goal_3": false,
+    "no_journal": true,
+    "all_journal_types": []
+  },
+  "cold": {
+    "name": "cold",
+    "n": 2,
+    "what_is_true": [
+      "budget.llm:ok",
+      "patch.applied:target",
+      "repo.branch:ledger",
+      "tests.fail_count:unit:1-5"
+    ],
+    "success": false,
+    "is_goal_2": false,
+    "is_goal_3": false,
+    "no_journal": true,
+    "all_journal_types": []
+  }
+}

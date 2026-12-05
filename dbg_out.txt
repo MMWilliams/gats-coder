@@ -1,0 +1,23 @@
+﻿python : Traceback (most recent call last):
+At line:1 char:31
++ ...  C:\Users\reese\gats-coder; python .\ledger\_dbg_loop.py 2>&1 | Out-F ...
++                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\reese\gats-coder\ledger\_dbg_loop.py", line 49, in <module>
+    n1 = goal.run(warm=True, **run_kwargs)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\goal_loop.py", line 173, in run
+    _, _, journal_path = self._run_repo_episode(
+                         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\executor.py", line 1247, in run_repo_episode
+    return _run_repo_episode(*args, _opened=opened, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\executor.py", line 1580, in _run_repo_episode
+    contract = compile_goal(task_text, goal_vocabulary(catalog),
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\reese\gats-coder\ledger\goal.py", line 127, in compile_goal
+    raise GoalCompileError(f"{last} after {attempts} attempts")
+ledger.goal.GoalCompileError: these are not sensor propositions: ['patch.applied:target']. Choose only from the list 
+above after 3 attempts

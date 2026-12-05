@@ -1025,6 +1025,54 @@ def build_authoring_catalog(slots: list[str], suite: str = "unit") -> Catalog:
     return Catalog(actions)
 
 
+def author_subagent_skill(slot: str, backend, task_text: str) -> SkillResult:
+    """Run a nested subagent episode and report whether it hit its target.
+
+    A subagent is a child episode the parent owns: it runs in
+    ``<slot>/child`` under the parent's worktree, builds ``target.txt``
+    there with a fixed task, and journals an END record. Returns
+    ok=True only when the child (not the parent) produced the file -- the
+    parent reads the child's own END record, the same sensor-reads-a-fact
+    shape.
+    """
+    from .leader import child_episode_dir, new_subagent_id, child_works
+
+    episodes_dir = Path(ctx.worktree) / slot
+    episodes_dir.mkdir(parents=True, exist_ok=True)
+    child_dir = child_episode_dir(episodes_dir, "agent-001")
+    target = child_dir / "worktree" / "target.txt"
+
+    def gate(*a, **k) -> bool:
+        return True
+
+    last_reason = f"child ({slot}) produced no target.txt"
+    for attempt in range(3):
+        child_id = new_subagent_id(episodes_dir)
+        if child_works(parent_repo_root=Path(ctx.repo_root),
+                       parent_episode_dir=episodes_dir, child_id=child_id,
+                       task_text=task_text, cfg=None, gate=gate,
+                       slots=["target"], required_patch_slot="target",
+                       backend=backend, profile="attended"):
+            return SkillResult(
+                ok=True,
+                claimed_props=frozenset({f"child_build:{slot}"}),
+                claims=[f"child ({slot}) built "
+                        f"{target.name} on attempt {attempt + 1}"],
+                commands=[{"cmd": "child.target_built", "exit": 0,
+                           "out": str(target)}],
+                artifacts={"target": str(target)},
+            )
+        task_text = f"create the target file {target.name} with content ok"
+        last_reason = f"child ({slot}) produced no target.txt after " \
+                      f"{attempt + 1} attempt(s)"
+    return SkillResult(
+        ok=False,
+        claimed_props=frozenset({"file.missing"}),
+        claims=[last_reason],
+        commands=[{"cmd": "child.target_built", "exit": 1, "out": last_reason}],
+    )
+
+
 def review_brief_action(suite: str = "unit") -> Action:
     """The action that makes "is this actually what was asked for" reachable.
 

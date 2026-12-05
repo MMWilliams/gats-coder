@@ -161,7 +161,8 @@ def gats_search(props: Props, goal: Props, task: Task, graph: TransitionGraph,
                 value_cache: dict, a_app: list) -> tuple[str, list[dict]]:
     """Paper Alg. 1: UCB1 selection over graph edges with explicit graph memory.
 
-    Returns (chosen action, journal-ready UCB table covering every arm).
+    Returns (chosen action, journal-ready UCB table covering every arm). Runs the
+    whole node budget (cfg.budget) at once; the scheduler drives one node per call.
     """
     catalog = task.catalog
     u = graph.ensure_node(props)
@@ -365,5 +366,6 @@ def run_episode(task: Task, graph: TransitionGraph, wm: LayeredWorldModel,
     )
     if journal is not None:
         journal.append("END", success=success, plan=plan, steps=len(plan),
-                       llm_planning_calls=result.llm_planning_calls)
+                       llm_planning_calls=result.llm_planning_calls,
+                       final_props=sorted(s))
     return result

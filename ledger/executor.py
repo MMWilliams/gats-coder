@@ -318,6 +318,31 @@ class ExecContext:
             except Exception:
                 pass
 
+    # A durable, append-only tool-call log (ledger/toollog.py) hangs here as
+    # ``progress.tool_log(call_id, name, arguments, result)`` so a tool call a
+    # skill made survives the episode on disk -- next to graph.sqlite -- where a
+    # process that resumes months later can read the tail without rebuilding it.
+    # ``progress.tool_log`` may be absent, so every attribute use is guarded.
+    @property
+    def tool_log(self):
+        return getattr(self.progress, "tool_log", None)
+
+    def record_tool(self, call_id: str = "", name: str = "",
+                    arguments=None, result="") -> None:
+        """Persist one tool call the way the ToolLog expects it.
+
+        ``record_tool`` is the durable counterpart of ``log``: ``log`` is the
+        live human line, this is the line that outlives the session. A tool
+        call that only ever printed would vanish when the episode ends; one
+        recorded here can be read back by a resumed run.
+        """
+        fn = self.tool_log
+        if callable(fn):
+            try:
+                fn(call_id, name, arguments or {}, result)
+            except Exception:
+                pass  # a broken logger must never fail an episode
+
 
 class Skill(Protocol):
     def run(self, ctx: ExecContext) -> SkillResult: ...
@@ -1024,6 +1049,13 @@ class RepoExecutor:
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 self.ctx.say(f"warning: no snapshot before {action_name}: {exc}")
         result = self.skills[action_name].run(self.ctx)
+        # Persist the call durably: the EXEC journal records what the skill
+        # did, this records how the model was *asked* (call id, name, args,
+        # result) so a resumed episode months later can read the last in-flight
+        # tool call directly off -- next to graph.sqlite -- without rebuilding.
+        self.ctx.record_tool(call_id=getattr(action, "call_id", ""),
+                             name=action_name, arguments=getattr(action, "arguments", None),
+                             result=result.model if getattr(result, "model", None) else "")
         if self.journal is not None:
             # `model` only when there was one: adding an empty field to
             # every EXEC would churn journals for the majority of actions
@@ -1248,8 +1280,9 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                      seed_graph_path: str | None = None,
                      mcp_config: dict | None = None,
                      required_patch_slot: str | None = None,
-                     _opened: list | None = None,
-                     ) -> tuple[EpisodeResult, RepoExecutor, Path]:
+                      _opened: list | None = None,
+                      write_resume_point: bool = True,
+                      ) -> tuple[EpisodeResult, RepoExecutor, Path]:
     """End-to-end journaled episode on a real repo (M2/M3).
 
     Expects episode_dir/queue to be pre-populated with <id>.patch files
@@ -1419,10 +1452,16 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                       test_cache=test_cache,
                       queue_dir=queue_dir, applied_dir=applied_dir,
                       progress=progress, failures=failures,
-                      failures_path=failures_path, history_path=episode_dir / "suite_history.jsonl")
+                       failures_path=failures_path, history_path=episode_dir / "suite_history.jsonl")
     if resume:
         ctx.suite_evidence.update(resume_suite_evidence(episode_dir))
         ctx.product_concerns = resume_product_concerns(episode_dir)
+    # Hang the durable, append-only tool-call log on progress so every action
+    # the episode takes is recorded next to graph.sqlite (rather than only in
+    # the episode journal, which the thrown-away episode would otherwise lose)
+    # for a process that resumes months later.
+    from .toollog import attach as _attach_tool_log
+    _attach_tool_log(progress, episode_dir)
     brief = None
     if wants_brief:
         from .brief import load_brief, write_brief
@@ -1552,12 +1591,13 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                     "  try another one, e.g. --backend ollama --model "
                     "<local-model>, --backend anthropic (ANTHROPIC_API_KEY), "
                     "or --backend openai --model <model>") from exc
-            goal = contract.goal
+            goal = frozenset(contract.goal)
             goal_extra = {"task_text": contract.task_text,
                           "goal_rationale": contract.rationale,
                           "goal_backend": contract.backend_id}
         if goal is None:
             raise ValueError("either goal or task_text must be provided")
+        goal = frozenset(goal)
         task = Task("repo-episode", initial, goal, catalog)
         graph_path = episode_dir / "graph.sqlite"
         if resume and graph_path.exists():
@@ -1658,8 +1698,72 @@ def _run_repo_episode(repo_root: Path | str, episode_dir: Path | str,
                 **stuck,
             )
         graph.save(str(episode_dir / "graph.sqlite"))
+        # Hand the parent a durable resume point: the leaf node this run ended
+        # in plus the verified successor edge that produced it, so a process
+        # that resumes months later lands on the same node instead of
+        # re-planning. Applied to the persistent graph.sqlite, keyed by the
+        # child's own id under the parent's episode dir.
+        if write_resume_point:
+            _write_resume_point(graph=graph, graph_path=str(graph_path),
+                                initial=task.initial, final_props=result.final_props,
+                                goal=task.goal, success=result.success)
         if l2_path:
             wm.l2.save(l2_path)
         if l3_cache_path and l3 is not None:
             l3.save(l3_cache_path)
     return result, executor, journal_path
+
+
+def _resume_graph_path(graph_path: str, initial: Props, final_props: Props,
+                       goal: Props, success: bool) -> str:
+    """Where the resume point for THIS run's graph is keyed, inside graph.sqlite.
+
+    The child hands up a unique resume point by id; here we derive that id from
+    the run's own trajectory (initial -> final, success? : stuck) so the child's
+    END is one row the parent reads, not a guess. A child that never starts a
+    fresh worktree (resume) reuses the same trajectory and therefore the same
+    row, so the parent always lands on the latest one.
+    """
+    from .plan_recovery import state_key
+    leaf = state_key(final_props)
+    marker = f"{leaf}:success" if success else f"{leaf}:stuck"
+    return f"{graph_path}#{marker}"
+
+
+def _write_resume_point(*, graph, graph_path, initial, final_props, goal,
+                        success) -> str:
+    """Record the run's leaf node + verified successor edge into graph.sqlite.
+
+    The child's END hands the parent a resume point: which graph node the run
+    ended in (the leaf, a state_key = a GATS TranspositionTable node) and the
+    verified successor edge that produced it (a GATS EdgeStat already computed
+    and stored in graph.edges). The parent reads it and lands on the same node
+    instead of re-planning. Keyed by the run's trajectory so a fresh run
+    overwrites the previous child's row rather than accumulating noise.
+    """
+    from .plan_recovery import PlanRecovery, PlanRecoveryPoint
+
+    graph_path = Path(graph_path)
+    leaf_key = graph.ensure_node(frozenset(final_props))
+    next_node_key, next_props, edge_action, p, layer, edge_n = (
+        "", frozenset(), "", 0.0, "", 0)
+    # The last verified transition the child learned: any edge E in the
+    # persistent graph whose effect (E.v_key) is THIS run's leaf node, so the
+    # parent resumes by landing on that node and replaying the confirmed edge
+    # (with its EdgeStat) rather than re-planning. Keyed by the run's
+    # trajectory so a fresh run overwrites the previous child's row.
+    for (u, action), est in graph.edges.items():
+        if est.v_key == leaf_key:
+            edge_action = action
+            p, layer, edge_n = est.p, est.layer, est.n
+            next_node_key, next_props = est.v_key, frozenset(graph.props_of(est.v_key))
+            break
+    endpoint = "success" if success else "stuck"
+    point = PlanRecoveryPoint(
+        node_key=str(leaf_key), edge_action=edge_action,
+        next_node_key=str(next_node_key),
+        layer=layer, p=p, next_props=next_props,
+        edge_n=edge_n, endpoint=endpoint)
+    graph_path = Path(graph_path)
+    store = PlanRecovery(str(graph_path.parent / "recovery.sqlite"))
+    return store.write(point)

@@ -1,0 +1,4 @@
+﻿n = 1
+what_is_true: ['budget.llm:ok', 'patch.applied:target', 'repo.branch:ledger', 'tests.fail_count:unit:1-5']
+next: 
+is_goal(clean,pass): False

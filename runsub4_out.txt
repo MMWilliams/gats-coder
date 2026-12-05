@@ -1,0 +1,9 @@
+﻿python.exe :   File "C:\Users\reese\gats-coder\runsub4.py", line 76
+At line:2 char:1
++ & "C:\Users\reese\miniconda3\python.exe" runsub4.py 2>&1 | Out-File - ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (  File "C:\User...b4.py", line 76:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    r
+SyntaxError: source code cannot contain null bytes
