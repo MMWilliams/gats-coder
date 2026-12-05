@@ -89,6 +89,10 @@ class Conversation:
     # Older turns folded into prose once the transcript outgrew its budget.
     summary: str = ""
     budget_chars: int = DEFAULT_BUDGET_CHARS
+    # The session's running markdown notes (sessionnotes.py), and whether the
+    # next request must start from them because the context was cleared.
+    notes: object = None
+    carry_pending: bool = False
     # MCP surface: qualified "server:tool" -> description, and the gated
     # executor closure (qualified, arguments) -> result text.
     tools: dict = field(default_factory=dict)
@@ -351,6 +355,36 @@ def _run_change(conv: Conversation, runner, user_text: str, task: str,
     _notify_completion(on_completion, 'change', 'passed' if outcome.get('success') else 'failed', summary)
 
 
+AUTO_CONTINUES = 3
+_ERRORS = ('Browser error', 'Routing error', 'Error', 'error:', 'Browser cleanup error')
+
+
+def _noted(busy, output_fn, notes):
+    """busy/output_fn that also write every step, reply and error to the
+    session notes; errors print in the failure colour so they stand out."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def noted_busy(label):
+        with busy(label) as progress:
+            shown = getattr(progress, "log", None)
+
+            def log(*lines):
+                for line in lines:
+                    notes.add("step", line)
+                if callable(shown):
+                    shown(*lines)
+            progress.log = log
+            yield progress
+
+    def noted_output(text):
+        text = str(text)
+        error = text.startswith(_ERRORS)
+        notes.add("error" if error else "ledger", text)
+        output_fn(ui.bad(text) if error else text)
+    return noted_busy, noted_output
+
+
 def dispatch(conv: Conversation, root: Path, line: str, *, input_fn=input,
              output_fn=print, runner=None, browser=None, busy=None,
              confirm=True, classify_fallback=True, on_completion=None) -> bool:
@@ -394,9 +428,23 @@ def dispatch(conv: Conversation, root: Path, line: str, *, input_fn=input,
         if conv.journal is not None:
             conv.journal.append('BROWSER_REQUEST', mode='local')
         status='returned'
+        notes=getattr(conv,'notes',None)
         try:
             with busy('working in the browser') as progress:
-                reply=redact(browser.ask(line,progress=progress))
+                if notes is not None and conv.carry_pending:
+                    # First request after a clear: it starts from the session notes.
+                    conv.carry_pending=False
+                    reply=redact(browser.continue_fresh(line+'\n\n'+notes.carryover(),progress=progress,
+                                                        user_text=line))
+                else:
+                    reply=redact(browser.ask(line,progress=progress))
+                for _ in range(AUTO_CONTINUES if notes is not None else 0):
+                    if not getattr(browser,'context_full',lambda:False)():
+                        break
+                    progress.log(ui.warn('● context full: clearing it and continuing from the session notes'))
+                    reply=redact(browser.continue_fresh(
+                        'Continue this unfinished task: '+line+'\n\n'+notes.carryover(),progress=progress,
+                        user_text=line))
             output_fn(reply)
             _notify_completion(on_completion, 'browser', 'returned', reply)
             return True
@@ -469,6 +517,12 @@ def _repl_loop(conv: Conversation, root: Path, *, input_fn=input,
     # so callers always get a working handle.
     if busy is None:
         from .tui import spinner as busy
+    if conv.journal is not None and conv.notes is None:
+        from .sessionnotes import SessionNotes
+        conv.notes = SessionNotes(conv.journal.path)
+    if conv.notes is not None:
+        busy, output_fn = _noted(busy, output_fn, conv.notes)
+        output_fn(ui.dim(f"session {conv.notes.session_id} {ui.SEP} notes {conv.notes.path}"))
     if greet:  # the TUI banner already says this
         if browser is not None:
             output_fn('LEDGER. Describe a browser task, ask a question, or request a code change. /help for commands.')
@@ -486,6 +540,8 @@ def _repl_loop(conv: Conversation, root: Path, *, input_fn=input,
             return 0
         if not line:
             continue
+        if conv.notes is not None and line != "/clear":
+            conv.notes.add("you", line)
         if (browser is not None and line not in {'/exit','/quit','/clear','/help'}
                 and browser.redact(line) != line):
             output_fn('Use the private credential prompts instead of putting credentials in chat.')
@@ -505,7 +561,17 @@ def _repl_loop(conv: Conversation, root: Path, *, input_fn=input,
                 browser.clear()
             conv.turns.clear()
             conv.summary = ""
-            output_fn("conversation cleared")
+            if conv.notes is None:
+                output_fn("conversation cleared")
+                continue
+            from .tui import interactive
+            if interactive():
+                print("[2J[H", end="", flush=True)  # clear the screen
+            conv.notes.add("clear", "context cleared; continuing from these notes")
+            conv.summary = conv.notes.carryover()
+            conv.carry_pending = True
+            output_fn(f"context cleared {ui.SEP} session {conv.notes.session_id} continues from "
+                      f"{conv.notes.path}")
             continue
         if line == "/tree":
             conv.add_repo_context(root)

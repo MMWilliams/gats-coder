@@ -1,0 +1,46 @@
+{
+  "ready": true,
+  "model": "qwen3.5-9b-uncensored:latest",
+  "resets": [
+    {
+      "name": "New round",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    },
+    {
+      "name": "Practice scenario",
+      "disabled": true,
+      "title": "Stop the practice worker before starting a new round."
+    }
+  ],
+  "mobile": {
+    "viewport": 390,
+    "bodyWidth": 390,
+    "overflow": []
+  }
+}

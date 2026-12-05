@@ -117,3 +117,47 @@ def test_mined_prediction_carries_l2_provenance(tmp_path):
     pred = wm.predict(frozenset({"start", "s1"}), "Mystery")
     assert pred.layer == "L2"
     assert "s2" in pred.next_props
+
+
+def test_one_observed_success_never_lowers_a_stochastic_prior():
+    """Eq. 6's n/n0 made one observed PASS worth p=0.1 against a 0.5
+    prior; live, the planner then stacked three patches without testing."""
+    cat = Catalog([Action("RunSuite", add=frozenset({"tests.pass:unit"}),
+                          deterministic=False)])
+    wm = LayeredWorldModel(cat)
+    s = frozenset({"patch.applied:a"})
+    assert wm.predict(s, "RunSuite").p == 0.5
+    wm.l2.record(s, "RunSuite", s | {"tests.pass:unit"})
+    pred = wm.predict(s, "RunSuite")
+    assert pred.layer == "L2" and pred.p > 0.5
+    assert "tests.pass:unit" in pred.next_props
+    for _ in range(20):
+        wm.l2.record(s, "RunSuite", s | {"tests.pass:unit"})
+    assert wm.predict(s, "RunSuite").p > 0.9
+
+
+def test_l3_cache_ignores_bookkeeping():
+    """A later round adds patch.applied:iterationN to every state. That
+    changes nothing about what an action does, so it must not buy a fresh
+    model call: the chess loop spent ~45% of six hours re-asking."""
+    backend = FakeBackend(oracle)
+    wm = LayeredWorldModel(planner_catalog(), l3=L3Generative(backend))
+    base = frozenset({"s1"})
+    first = wm.predict(base | {"patch.applied:iteration1"}, "Mystery")
+    again = wm.predict(base | {"patch.applied:iteration2",
+                               "patch.queued:iteration2",
+                               "repo.branch:ledger/x"}, "Mystery")
+    assert backend.calls == 1
+    assert "s2" in first.next_props and "s2" in again.next_props
+    # the asking state's own bookkeeping survives in the prediction
+    assert "patch.applied:iteration2" in again.next_props
+
+
+def test_l3_drops_propositions_no_sensor_reports():
+    """The live model answered ReviewDesign with `design.reviewed`, a prop
+    nothing can observe. Unobservable predictions become an honest no-op."""
+    backend = FakeBackend(lambda _: json.dumps(
+        {"add": ["s2", "design.reviewed"], "del": ["made.up"]}))
+    wm = LayeredWorldModel(planner_catalog(), l3=L3Generative(backend))
+    pred = wm.predict(frozenset({"s1", "made.up"}), "Mystery")
+    assert pred.next_props == frozenset({"s1", "s2", "made.up"})

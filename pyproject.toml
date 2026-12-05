@@ -15,6 +15,7 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
 images = ["Pillow>=12.2"]
+remote = ["Pillow>=12.2", "cryptography>=45", "qrcode>=8.2,<9"]
 
 [project.scripts]
 ledger = "ledger.cli:main"

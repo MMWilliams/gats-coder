@@ -1,0 +1,148 @@
+﻿
+=================================== ERRORS ====================================
+_________________ ERROR collecting tests/test_image_assets.py _________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_image_assets.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_image_assets.py:46: in <module>
+    from PIL import Image
+E   ModuleNotFoundError: No module named 'PIL'
+________________ ERROR collecting tests/test_plan_recovery.py _________________
+tests\test_plan_recovery.py:14: in <module>
+    from ledger import plan_recovery as pr
+ledger\plan_recovery.py:32: in <module>
+    class PlanRecoveryPoint:
+ledger\plan_recovery.py:78: in PlanRecoveryPoint
+    to_dict()
+E   TypeError: PlanRecoveryPoint.to_dict() missing 1 required positional argument: 'self'
+_________________ ERROR collecting tests/test_remote_agent.py _________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_agent.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_agent.py:7: in <module>
+    from cryptography.exceptions import InvalidTag
+E   ModuleNotFoundError: No module named 'cryptography'
+_______________ ERROR collecting tests/test_remote_delivery.py ________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_delivery.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_delivery.py:9: in <module>
+    import ledger.remote_agent as remote_agent
+ledger\remote_agent.py:22: in <module>
+    from .remote_protocol import Store, decode, read_config, unseal
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+____________ ERROR collecting tests/test_remote_desktop_context.py ____________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_desktop_context.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_desktop_context.py:17: in <module>
+    from ledger.remote_agent import Worker
+ledger\remote_agent.py:22: in <module>
+    from .remote_protocol import Store, decode, read_config, unseal
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+_____________ ERROR collecting tests/test_remote_desktop_stale.py _____________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_desktop_stale.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_desktop_stale.py:19: in <module>
+    from ledger.remote_agent import Worker
+ledger\remote_agent.py:22: in <module>
+    from .remote_protocol import Store, decode, read_config, unseal
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+___________ ERROR collecting tests/test_remote_desktop_terminal.py ____________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_desktop_terminal.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_desktop_terminal.py:18: in <module>
+    from ledger.remote_agent import Worker
+ledger\remote_agent.py:22: in <module>
+    from .remote_protocol import Store, decode, read_config, unseal
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+______________ ERROR collecting tests/test_remote_integration.py ______________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_integration.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_integration.py:9: in <module>
+    from fastapi.testclient import TestClient
+E   ModuleNotFoundError: No module named 'fastapi'
+________________ ERROR collecting tests/test_remote_outbox.py _________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_outbox.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_outbox.py:13: in <module>
+    from ledger.remote_agent import Worker
+ledger\remote_agent.py:22: in <module>
+    from .remote_protocol import Store, decode, read_config, unseal
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+_________________ ERROR collecting tests/test_remote_pair.py __________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_pair.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_pair.py:15: in <module>
+    from ledger import remote_pair
+ledger\remote_pair.py:9: in <module>
+    from .remote_protocol import encode, read_config
+ledger\remote_protocol.py:10: in <module>
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+E   ModuleNotFoundError: No module named 'cryptography'
+_________________ ERROR collecting tests/test_remote_relay.py _________________
+ImportError while importing test module 'C:\Users\reese\gats-coder\tests\test_remote_relay.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\AppData\Local\Programs\Python\Python312\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_remote_relay.py:10: in <module>
+    from fastapi.testclient import TestClient
+E   ModuleNotFoundError: No module named 'fastapi'
+=========================== short test summary info ===========================
+ERROR tests/test_image_assets.py
+ERROR tests/test_plan_recovery.py - TypeError: PlanRecoveryPoint.to_dict() mi...
+ERROR tests/test_remote_agent.py
+ERROR tests/test_remote_delivery.py
+ERROR tests/test_remote_desktop_context.py
+ERROR tests/test_remote_desktop_stale.py
+ERROR tests/test_remote_desktop_terminal.py
+ERROR tests/test_remote_integration.py
+ERROR tests/test_remote_outbox.py
+ERROR tests/test_remote_pair.py
+ERROR tests/test_remote_relay.py
+!!!!!!!!!!!!!!!!!! Interrupted: 11 errors during collection !!!!!!!!!!!!!!!!!!!
+11 errors in 7.07s

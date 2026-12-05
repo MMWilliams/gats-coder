@@ -1,0 +1,82 @@
+﻿F....FF..                                                                [100%]
+================================== FAILURES ===================================
+___________ test_two_children_build_same_target_and_parent_reports ____________
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-22/test_two_children_build_same_t0')
+
+    def test_two_children_build_same_target_and_parent_reports(tmp_path):
+>       _two_children_build_same_target(tmp_path)
+
+tests\test_leader.py:139: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-22/test_two_children_build_same_t0')
+
+    def _two_children_build_same_target(tmp_path):
+        """Two children, one shared parent-owned worktree, each builds/commits to
+        the same target and reports its own END record; both succeed."""
+        repo = _git_repo(tmp_path)
+        episodes_dir = tmp_path / "episodes" / "leader_demo"
+        episodes_dir.mkdir(parents=True, exist_ok=True)
+        _run_child(repo, episodes_dir, name="child_a", build="file")
+        _run_child(repo, episodes_dir, name="child_b", build="file")
+        for i in (1, 2):
+            child_id = child_episode_dir(episodes_dir, f"agent-{i:03d}")
+            ok, err = Journal.verify_chain(str(child_id / "episode.jsonl"))
+            assert ok, err
+>           assert replay(str(child_id / "episode.jsonl")).ok
+E           AssertionError: assert False
+E            +  where False = ReplayResult(ok=False, mismatches=['step count: replay 5 vs recorded 7'], steps_compared=5).ok
+E            +    where ReplayResult(ok=False, mismatches=['step count: replay 5 vs recorded 7'], steps_compared=5) = replay('C:\\Users\\reese\\AppData\\Local\\Temp\\pytest-of-reese\\pytest-22\\test_two_children_build_same_t0\\episodes\\leader_demo\\agent-001\\episode.jsonl')
+E            +      where 'C:\\Users\\reese\\AppData\\Local\\Temp\\pytest-of-reese\\pytest-22\\test_two_children_build_same_t0\\episodes\\leader_demo\\agent-001\\episode.jsonl' = str((WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-22/test_two_children_build_same_t0/episodes/leader_demo/agent-001') / 'episode.jsonl'))
+
+tests\test_leader.py:108: AssertionError
+________________________ test_reads_child_result[file] ________________________
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-22/test_reads_child_result_file_0')
+build = 'file'
+
+    @pytest.mark.parametrize("build", ["infeasible", "nothing", "file"])
+    def test_reads_child_result(tmp_path, build):
+        """read_child returns a dict {success, reason} and success is a real bool;
+        success=True only when the child's run produced its target."""
+        repo = _git_repo(tmp_path)
+        episodes_dir = tmp_path / "episodes" / "leader_demo"
+        episodes_dir.mkdir(parents=True, exist_ok=True)
+        child_id, _episodes_dir = _run_child(repo, episodes_dir, name="child_a",
+                                             build=build)
+        record = read_child(_episodes_dir, child_id)
+        success = record.get("success", False)
+        assert isinstance(record, dict)
+        assert isinstance(record.get("success"), bool)
+        assert "reason" in record and "steps" in record
+        if build == "file":
+>           assert success is True
+E           assert False is True
+
+tests\test_leader.py:165: AssertionError
+_________________ test_child_result_dict_build_variants[file] _________________
+
+tmp_path = WindowsPath('C:/Users/reese/AppData/Local/Temp/pytest-of-reese/pytest-22/test_child_result_dict_build_v0')
+build = 'file'
+
+    @pytest.mark.parametrize("build", ["file", "nothing", "infeasible"])
+    def test_child_result_dict_build_variants(tmp_path, build):
+        repo = _git_repo(tmp_path)
+        episodes_dir = tmp_path / "episodes" / "leader_demo"
+        episodes_dir.mkdir(parents=True, exist_ok=True)
+        child_id, _episodes_dir = _run_child(repo, episodes_dir, name="child_a",
+                                             build=build)
+        rec = read_child(_episodes_dir, child_id)
+        assert isinstance(rec["success"], bool)
+>       assert rec["success"] == (build == "file")
+E       AssertionError: assert False == ('file' == 'file'
+E         
+E           file)
+
+tests\test_leader.py:195: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_leader.py::test_two_children_build_same_target_and_parent_reports
+FAILED tests/test_leader.py::test_reads_child_result[file] - assert False is ...
+FAILED tests/test_leader.py::test_child_result_dict_build_variants[file] - As...
+3 failed, 6 passed in 69.69s (0:01:09)

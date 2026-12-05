@@ -140,6 +140,13 @@ def useful_actions(props: Props, catalog: Catalog, graph: TransitionGraph,
     u = graph.ensure_node(props)
     useful = []
     for a in catalog.applicable(props):
+        # A stochastic action is a measurement, and a state already holding
+        # one of its outcomes has measured this content. RunSuite on a red
+        # tree kept its optimistic p=0.5, so the planner re-ran a failing
+        # suite before ever authoring -- seen live; on the chess verifier
+        # each rerun costs minutes and observes the same thing.
+        if not a.deterministic and (a.add | a.delete) & props:
+            continue
         edge = graph.get_edge(u, a.name)
         nxt = graph.props_of(edge.v_key) if edge is not None \
             else wm.predict(props, a.name).next_props
@@ -154,7 +161,8 @@ def gats_search(props: Props, goal: Props, task: Task, graph: TransitionGraph,
                 value_cache: dict, a_app: list) -> tuple[str, list[dict]]:
     """Paper Alg. 1: UCB1 selection over graph edges with explicit graph memory.
 
-    Returns (chosen action, journal-ready UCB table covering every arm).
+    Returns (chosen action, journal-ready UCB table covering every arm). Runs the
+    whole node budget (cfg.budget) at once; the scheduler drives one node per call.
     """
     catalog = task.catalog
     u = graph.ensure_node(props)
@@ -358,5 +366,6 @@ def run_episode(task: Task, graph: TransitionGraph, wm: LayeredWorldModel,
     )
     if journal is not None:
         journal.append("END", success=success, plan=plan, steps=len(plan),
-                       llm_planning_calls=result.llm_planning_calls)
+                       llm_planning_calls=result.llm_planning_calls,
+                       final_props=sorted(s))
     return result

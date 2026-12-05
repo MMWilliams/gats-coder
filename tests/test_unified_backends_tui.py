@@ -363,7 +363,7 @@ def test_banner_and_spinner_offline():
 # -- the framed input field --------------------------------------------------
 
 def _box_chars():
-    return ("╭", "╮", "╰", "╯", "│") if tui.ui.UNICODE \
+    return ("┏", "┓", "┗", "┛", "┃") if tui.ui.UNICODE \
         else ("+", "+", "+", "+", "|")
 
 
@@ -562,3 +562,20 @@ def test_progress_sink_failure_never_breaks_an_episode(tmp_path):
                       queue_dir=tmp_path / "q", applied_dir=tmp_path / "a",
                       progress=broken)
     ctx.say("anything")                         # swallowed, not raised
+
+
+def test_slash_command_ghost_text_fills_in_as_you_type():
+    ed = tui.LineEditor()
+    _type(ed.state, "/he")
+    assert ed.state.suggestion() == "lp"
+    lines, col = ed.frame()
+    plain = [tui.ui.plain(x) for x in lines]
+    assert "/help" in plain[1] and len({len(p) for p in plain}) == 1
+    assert col == ed.frame()[1]                    # caret stays after "/he"
+    ed.state.handle("right")
+    assert ed.state.buffer == "/help" and ed.state.suggestion() == ""
+    _type(ed.state, " x")
+    assert ed.state.suggestion() == ""             # arguments: no ghost
+    ed.state.handle("esc")
+    _type(ed.state, "hello")
+    assert ed.state.suggestion() == ""             # plain text: no ghost
