@@ -474,7 +474,8 @@ command were exercised directly; no author has been seen to do this and no
 full episode was run, so there is no journal `success` to quote. The hidden
 suite still fails 18.
 
-Audit of the 21 author-side `claude -p` sessions
+Audit of the 21 `claude -p` sessions the four episodes opened (9 author
+prompts, 12 other harness calls)
 (`~/.claude/projects/C--Users-reese-ledger-bench-reeval-*`): model
 claude-fable-5-2 only; FORMAT C and INFEASIBLE absent from every prompt of
 the original cells and present in the author prompt of the revised cells;

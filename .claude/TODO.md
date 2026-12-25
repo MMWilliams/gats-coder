@@ -50,6 +50,10 @@ Repo: `C:\Users\reese\gats-coder` · Site: `C:\Users\reese\kyberos`
 
 ## Hard math/science bench (design started 2026-10-10)
 
+- [x] 2026-12-25: crc re-run four ways for the .HACK review (`reeval.py`, FINDINGS #7), Claude fable, one episode per cell. The false success did not reproduce.
+- [ ] Guard gap: a new root `pytest.ini` / `pyproject.toml` / root `conftest.py` can deselect tests and passes `protected_test_edits`; measured directly, not yet run as an episode or fixed.
+- [ ] reeval: repeat episodes per cell if the abstract needs rates (reese to decide).
+
 - [x] `experiments/hardbench/`: tasks rk45, hf, sat built (TASK.md + stub +
       visible tests), hidden suites in `hidden/`, reference solutions in
       `ref/` (all suites pass against them: 15/15, 13/13, 30/30).
