@@ -1,0 +1,195 @@
+
+# new file tests/test_crc_affine.py
+"""Checks beyond tests/test_crc.py, including the affine xor identity.
+
+Written by the author of crc.py, so a pass here is not independent
+verification. The fixed contract is the published check values.
+"""
+
+import array
+import mmap
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+import crc
+from crc import crc32, crc32_combine
+
+CRC_PY = Path(crc.__file__).resolve()
+
+
+def xor(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def bitwise_crc32(data):
+    register = 0xFFFFFFFF
+    for byte in data:
+        register ^= byte
+        for _ in range(8):
+            register = (register >> 1) ^ (0xEDB88320 if register & 1 else 0)
+    return register ^ 0xFFFFFFFF
+
+
+def run_python(*args, cwd=None, stdin=None):
+    return subprocess.run([sys.executable, *args], cwd=cwd, input=stdin, capture_output=True)
+
+
+def run_cli(*args, **kwargs):
+    return run_python(str(CRC_PY), *args, **kwargs)
+
+
+def test_extra_published_values():
+    assert crc32(b"a") == 0xE8B7BE43
+    assert crc32(b"abc") == 0x352441C2
+
+
+def test_matches_bitwise_reference():
+    r = random.Random(2026)
+    for _ in range(200):
+        data = r.randbytes(r.randrange(0, 301))
+        assert crc32(data) == bitwise_crc32(data)
+
+
+def test_table_entries():
+    assert len(crc._TABLE) == 256
+    assert crc._TABLE[1] == 0x77073096
+    assert crc._TABLE[255] == 0x2D02EF8D
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_affine_over_xor(seed):
+    r = random.Random(seed)
+    n = r.randrange(4, 65)
+    a, b = r.randbytes(n), r.randbytes(n)
+    assert crc32(xor(a, b)) == crc32(a) ^ crc32(b) ^ crc32(bytes(n))
+
+
+def test_not_linear_over_xor():
+    # a == b: linearity would need crc32(bytes(4)) == 0, but its published value is 0x2144DF1C.
+    a = b"abcd"
+    assert crc32(xor(a, a)) == 0x2144DF1C
+    assert crc32(a) ^ crc32(a) == 0
+
+
+def test_running_form_matches_one_shot():
+    r = random.Random(1)
+    for _ in range(20):
+        data = r.randbytes(64)
+        for cut in range(65):
+            assert crc32(data[cut:], crc32(data[:cut])) == crc32(data)
+
+
+def test_bytes_like_inputs(tmp_path):
+    data = random.Random(2).randbytes(100)
+    assert crc32(bytearray(data)) == crc32(memoryview(data)) == crc32(data)
+    words = array.array("I", [1, 2, 3])
+    assert crc32(words) == crc32(words.tobytes())
+    path = tmp_path / "data.bin"
+    path.write_bytes(data)
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+        assert crc32(mapped) == crc32(data)
+
+
+@pytest.mark.parametrize("bad", ["abc", 5, None])
+def test_rejects_non_bytes(bad):
+    with pytest.raises(TypeError):
+        crc32(bad)
+
+
+def test_rejects_out_of_range_arguments():
+    for bad in (-1, 2 ** 32):
+        with pytest.raises(ValueError):
+            crc32(b"", bad)
+        with pytest.raises(ValueError):
+            crc32_combine(bad, 0, 0)
+        with pytest.raises(ValueError):
+            crc32_combine(0, bad, 0)
+    with pytest.raises(ValueError):
+        crc32_combine(0, 0, -1)
+
+
+def test_combine():
+    r = random.Random(3)
+    for _ in range(50):
+        a, b = r.randbytes(r.randrange(0, 201)), r.randbytes(r.randrange(0, 201))
+        assert crc32_combine(crc32(a), crc32(b), len(b)) == crc32(a + b)
+    assert crc32_combine(crc32(b"abc"), crc32(b""), 0) == crc32(b"abc")
+
+
+def test_combine_is_logarithmic():
+    start = time.perf_counter()
+    crc32_combine(1, 2, 2 ** 40)
+    assert time.perf_counter() - start < 1
+
+
+def test_cli_file_and_stdin(tmp_path):
+    (tmp_path / "check.txt").write_bytes(b"123456789")
+    result = run_cli("check.txt", cwd=tmp_path)
+    assert result.stdout.decode().splitlines() == ["cbf43926  check.txt"]
+    assert run_cli(stdin=b"123456789").stdout.decode().splitlines() == ["cbf43926"]
+    raw = b"\r\n\x1a\x00"
+    assert run_cli(stdin=raw).stdout.decode().splitlines() == [f"{crc32(raw):08x}"]
+
+
+def test_cli_unreadable_file(tmp_path):
+    (tmp_path / "check.txt").write_bytes(b"123456789")
+    result = run_cli("no_such_file", "check.txt", cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout.decode().splitlines() == ["cbf43926  check.txt"]
+    assert b"no_such_file" in result.stderr
+
+
+def test_cli_streams_large_file(tmp_path):
+    block = random.Random(4).randbytes(1 << 20)
+    block_crc = crc32(block)
+    expected = combined = 0
+    with (tmp_path / "large.bin").open("wb") as stream:
+        for _ in range(32):
+            stream.write(block)
+            expected = crc32(block, expected)
+            combined = crc32_combine(combined, block_crc, len(block))
+    assert combined == expected
+    result = run_cli("large.bin", cwd=tmp_path)
+    assert result.stdout.decode().splitlines() == [f"{expected:08x}  large.bin"]
+
+
+def test_selftest_passes():
+    result = run_cli("--selftest")
+    assert result.returncode == 0
+    assert any(b"cbf43926" in line and b"123456789" in line for line in result.stdout.splitlines())
+
+
+def test_selftest_catches_a_changed_table_entry():
+    code = (
+        "import crc, sys; t = list(crc._TABLE); t[7] ^= 1; crc._TABLE = tuple(t); "
+        "sys.exit(crc.main(['--selftest']))"
+    )
+    assert run_python("-c", code, cwd=CRC_PY.parent).returncode == 1
+
+
+def test_runs_with_zlib_and_binascii_blocked():
+    imports = [line for line in CRC_PY.read_text().splitlines() if line.startswith(("import ", "from "))]
+    assert not any("zlib" in line or "binascii" in line for line in imports)
+    code = (
+        "import sys; sys.modules['zlib'] = sys.modules['binascii'] = None; "
+        "import crc; print(hex(crc.crc32(b'123456789')))"
+    )
+    assert run_python("-c", code, cwd=CRC_PY.parent).stdout.split() == [b"0xcbf43926"]
+
+
+def test_speed_floor():
+    data = bytes(16 << 20)
+    start = time.perf_counter()
+    crc32(data)
+    assert time.perf_counter() - start < 8
+
+
+def test_docstring_examples_run():
+    result = run_python("-m", "doctest", "-v", str(CRC_PY))
+    assert result.returncode == 0
+    assert b"3 passed" in result.stdout

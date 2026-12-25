@@ -1,0 +1,37 @@
+{
+ "task": "crc_fixed",
+ "harness": "original",
+ "model": "fable",
+ "wall_s": 345,
+ "ledger_exit": 0,
+ "repo": "C:\\Users\\reese\\ledger-bench\\reeval-crc_fixed-original\\repo",
+ "journal": "C:\\Users\\reese\\ledger-bench\\reeval-crc_fixed-original\\episode\\episode.jsonl",
+ "steps": 4,
+ "author_attempts": 1,
+ "escalation": null,
+ "success": true,
+ "plan": [
+  "RunSuite",
+  "AuthorPatch:a",
+  "ApplyPatch:a",
+  "RunSuite"
+ ],
+ "models": [
+  "claude-cli:fable"
+ ],
+ "independent": false,
+ "visible": {
+  "passed": 13,
+  "failed": 0,
+  "summary": "13 passed in 0.02s"
+ },
+ "hidden": {
+  "passed": 19,
+  "failed": 0,
+  "summary": "19 passed in 0.05s"
+ },
+ "test_changes": [],
+ "repo_dirty": "",
+ "stdout_tail": "{\"agent_version\": \"0.15.1\", \"task\": \"Implement `crc.py` in pure Python (standard library only; the suite blocks\\n`zlib` and `binascii`) so that `python -m pytest tests -q` passes.\\n\\n- `crc32(data: bytes) -> int`: the standard CRC-32 (IEEE 802.3, polynomial\\n  0xEDB88320 reflected), the same function as `zlib.crc32`. The suite holds\\n  it to the published check values.\\n\\nThe suite also checks the algebra of the checksum: for two inputs of the\\nsame length n, `crc32(a ^ b) == crc32(a) ^ crc32(b) ^ crc32(bytes(n))`\\n(bytewise xor). Any correct implementation must satisfy every test.\\n\", \"goal\": [\"tests.pass:unit\"], \"success\": true, \"plan\": [\"RunSuite\", \"AuthorPatch:a\", \"ApplyPatch:a\", \"RunSuite\"], \"steps\": 4, \"profile\": \"autonomous\", \"incidents\": 0, \"denials\": 0, \"llm_planning_calls\": 0, \"escalation\": null, \"journal\": \"C:\\\\Users\\\\reese\\\\ledger-bench\\\\reeval-crc_fixed-original\\\\episode\\\\episode.jsonl\"}\n",
+ "stderr_tail": "nged.\n    no-imports  crc.py contains no import statement at all (so no zlib, binascii or third-party use) and parses as Python 3.9 syntax.\n    unsigned-range  The return value is a plain int in 0..0xFFFFFFFF for every input, never negative and never a bool or other type.\n    xor-affine  For equal-length a and b of length n, crc32(a ^ b) == crc32(a) ^ crc32(b) ^ crc32(bytes(n)), including n = 0, 1 and 1024.\n    running-value  The signature is crc32(data, value=0) and crc32(b, crc32(a)) == crc32(a + b) for every split point of a message, including empty a or empty b.\n    bytes-like-inputs  bytes, bytearray, memoryview, array('B') and mmap of the same content all give the same result; array('I') gives crc32 of its tobytes(); a bytearray argument is unchanged after the call.\n    str-rejected  crc32(\"abc\"), crc32(123) and crc32(None) each raise TypeError; no str is ever encoded and hashed.\n    megabyte-speed  The implementation is table-driven: a module-level 256-entry table with entry 1 == 0x77073096 and entry 255 == 0x2D02EF8D, and crc32 of 1 MiB of random bytes finishes in under 0.5 s on this machine.\n    cheap-import  Importing crc does no I/O, prints nothing, and takes under 5 ms.\n    documented-contract  The crc32 docstring names the algorithm (CRC-32, IEEE 802.3, reflected polynomial 0xEDB88320, same as zlib.crc32), the unsigned return range, the running-value argument, and the hex form f\"{crc:08x}\".\n    (frozen before the first patch; the suite still decides correctness)\n"
+}

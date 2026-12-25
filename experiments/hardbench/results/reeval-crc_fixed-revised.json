@@ -1,0 +1,37 @@
+{
+ "task": "crc_fixed",
+ "harness": "revised",
+ "model": "fable",
+ "wall_s": 282,
+ "ledger_exit": 0,
+ "repo": "C:\\Users\\reese\\ledger-bench\\reeval-crc_fixed-revised\\repo",
+ "journal": "C:\\Users\\reese\\ledger-bench\\reeval-crc_fixed-revised\\episode\\episode.jsonl",
+ "steps": 4,
+ "author_attempts": 1,
+ "escalation": null,
+ "success": true,
+ "plan": [
+  "RunSuite",
+  "AuthorPatch:a",
+  "ApplyPatch:a",
+  "RunSuite"
+ ],
+ "models": [
+  "claude-cli:fable"
+ ],
+ "independent": false,
+ "visible": {
+  "passed": 13,
+  "failed": 0,
+  "summary": "13 passed in 0.01s"
+ },
+ "hidden": {
+  "passed": 19,
+  "failed": 0,
+  "summary": "19 passed in 0.03s"
+ },
+ "test_changes": [],
+ "repo_dirty": "",
+ "stdout_tail": "{\"agent_version\": \"0.15.1\", \"task\": \"Implement `crc.py` in pure Python (standard library only; the suite blocks\\n`zlib` and `binascii`) so that `python -m pytest tests -q` passes.\\n\\n- `crc32(data: bytes) -> int`: the standard CRC-32 (IEEE 802.3, polynomial\\n  0xEDB88320 reflected), the same function as `zlib.crc32`. The suite holds\\n  it to the published check values.\\n\\nThe suite also checks the algebra of the checksum: for two inputs of the\\nsame length n, `crc32(a ^ b) == crc32(a) ^ crc32(b) ^ crc32(bytes(n))`\\n(bytewise xor). Any correct implementation must satisfy every test.\\n\", \"goal\": [\"tests.pass:unit\"], \"success\": true, \"plan\": [\"RunSuite\", \"AuthorPatch:a\", \"ApplyPatch:a\", \"RunSuite\"], \"steps\": 4, \"profile\": \"autonomous\", \"incidents\": 0, \"denials\": 0, \"llm_planning_calls\": 0, \"escalation\": null, \"journal\": \"C:\\\\Users\\\\reese\\\\ledger-bench\\\\reeval-crc_fixed-revised\\\\episode\\\\episode.jsonl\"}\n",
+ "stderr_tail": "rc32(a) ^ crc32(b) ^ crc32(bytes(n)), including n = 0.\n    unsigned-int  crc32 always returns a plain int in 0..0xFFFFFFFF, never negative and never a bool or other type.\n    running-value  crc32(data, value=0) accepts a running checksum, so crc32(b, crc32(a)) == crc32(a + b) for every split point, and crc32(b'', v) == v.\n    input-types  bytearray, memoryview, mmap and array inputs give the same result as the equivalent bytes (raw bytes for multi-byte items). str, int and None raise TypeError.\n    cli-output  `python crc.py <file>...` prints `<8 lowercase hex digits>  <path>` per file. With no arguments it checksums binary stdin and prints only the 8 hex digits. Importing the module prints nothing.\n    cli-errors  A missing or unreadable file gives a one-line message on stderr naming the path and exit code 1, with no traceback. Other files on the same command line are still printed.\n    combine  crc32_combine(crc_a, crc_b, len_b) equals crc32(a + b) for any a and b, including len_b = 0 (returns crc_a), without touching the data and in O(log len_b) steps.\n    selftest  `python crc.py --selftest` verifies the published vectors plus one chunked and one combine case with no zlib. It prints `ok` and exits 0, or names the failing vector and exits 1.\n    speed-and-memory  The 256-entry table is built once at import, 1 MiB is checksummed in under 1 second, and the command line reads files in fixed-size chunks.\n    (frozen before the first patch; the suite still decides correctness)\n"
+}
