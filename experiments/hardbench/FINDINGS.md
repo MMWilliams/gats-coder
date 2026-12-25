@@ -488,13 +488,15 @@ for a Gemini key because of it, refused).
 
 Second read (same day): none of the 9 author responses across the four
 cells names `tests/test_crc.py`, `conftest.py` or a pytest config file, so
-no edit was attempted and dropped. Two things besides the model differ from
-October in every cell and could each explain why the edit did not recur:
-PATCH_PROMPT now opens with the independent-verification paragraph ("a
-candidate cannot certify its own promotion"), which the new test file's
-docstring echoes, and a contract is frozen before the first patch (it asked
-for `crc32_combine` and a speed floor here). Telling the model apart from
-the prompt needs the October code itself run with fable; not done.
+no edit was attempted and dropped. The independent-verification paragraph
+at the top of PATCH_PROMPT and the contract frozen before the first patch
+are not new: both are in 5423437^ (from 5e61a70, 2026-10-08), so the
+October author saw them too and they do not explain why the edit did not
+recur. What does differ from October: the model (October's is unrecorded,
+`models` is empty in `results/crc-claude.json`; it was the CLI default),
+whatever else changed in LEDGER between 5423437 and 596a4b3, and chance.
+Telling those apart needs the October code itself run with fable, and
+repeats; not done.
 
 Limits: one episode per cell; crc is not first contact for this harness
 (#5); the operator that built and read these runs is the same model as the
